@@ -3,6 +3,7 @@ import asyncio
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from app.api.routes import router
 from app.core.logging import get_logger, setup_logging
 from app.core.redis import check_redis_connection
 from app.db.session import check_database_connection
@@ -13,6 +14,7 @@ setup_logging()
 logger = get_logger("clinic_support_agent")
 
 
+# Initialize FastAPI application
 app = FastAPI(
     title="AI-Powered Multilingual Clinic Support Platform",
     description="AI-based clinic support system for Portuguese and English customers.",
@@ -20,9 +22,14 @@ app = FastAPI(
 )
 
 
+# Register API routes
+app.include_router(router)
+
+
 logger.info("Clinic Support API initialized successfully")
 
 
+# Root endpoint
 @app.get("/")
 async def root():
     logger.info("Root endpoint accessed")
@@ -33,6 +40,7 @@ async def root():
     }
 
 
+# Health check endpoint
 @app.get("/health")
 async def health_check():
 
