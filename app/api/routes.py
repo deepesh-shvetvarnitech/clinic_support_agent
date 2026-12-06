@@ -1,111 +1,162 @@
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import require_admin, require_customer
 from app.db.session import get_db
-from app.models import User, Conversation, Message, Lead
-
-router = APIRouter(prefix="/api/v1", tags=["Database Operations"])
+from app.models import Conversation, Lead, Message, User
 
 
-# 1. Create Customer
-class UserInput(BaseModel):
-    email: EmailStr
-    password: str
-    full_name: str
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["Database Operations"],
+)
 
 
-@router.post("/users/")
-async def create_user(data: UserInput, db: AsyncSession = Depends(get_db)):
-    existing = await db.scalar(select(User).where(User.email == str(data.email)))
+# ==========================================
+# REQUEST SCHEMAS
+# ==========================================
 
-    if existing:
-        raise HTTPException(status_code=409, detail="Email already exists")
-
-    from pwdlib import PasswordHash
-
-    user = User(
-        email=str(data.email),
-        password_hash=PasswordHash.recommended().hash(data.password),
-        full_name=data.full_name,
-        role="customer",
+class ConversationInput(BaseModel):
+    title: str = Field(
+        default="New conversation",
+        max_length=200,
     )
 
-    db.add(user)
-    await db.commit()
-    await db.refresh(user)
 
-    return {"message": "User created", "id": user.id, "email": user.email}
-
-
-# 2. Create Conversation
-class ConversationInput(BaseModel):
-    user_id: int
-    title: str = "New conversation"
+class MessageInput(BaseModel):
+    conversation_id: int
+    content: str = Field(min_length=1)
 
 
-@router.post("/conversations/")
+class LeadInput(BaseModel):
+    enquiry_type: str = Field(min_length=1, max_length=100)
+    message: str = Field(min_length=1)
+
+
+# ==========================================
+# 1. CREATE CUSTOMER CONVERSATION
+# ==========================================
+
+@router.post("/conversations/", status_code=status.HTTP_201_CREATED)
 async def create_conversation(
-    data: ConversationInput, db: AsyncSession = Depends(get_db)
+    data: ConversationInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
 ):
-    user = await db.get(User, data.user_id)
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    conversation = Conversation(user_id=data.user_id, title=data.title)
+    conversation = Conversation(
+        user_id=current_user.id,
+        title=data.title,
+    )
 
     db.add(conversation)
     await db.commit()
     await db.refresh(conversation)
 
-    return {"message": "Conversation created", "id": conversation.id}
+    return {
+        "message": "Conversation created successfully",
+        "id": conversation.id,
+        "user_id": current_user.id,
+    }
 
 
-# 3. Create Message
-class MessageInput(BaseModel):
-    conversation_id: int
-    sender_type: str
-    content: str
-    sender_user_id: int | None = None
+# ==========================================
+# 2. CREATE MESSAGE IN OWN CONVERSATION
+# ==========================================
 
+@router.post("/messages/", status_code=status.HTTP_201_CREATED)
+async def create_message(
+    data: MessageInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await db.scalar(
+        select(Conversation).where(
+            Conversation.id == data.conversation_id,
+            Conversation.user_id == current_user.id,
+        )
+    )
 
-@router.post("/messages/")
-async def create_message(data: MessageInput, db: AsyncSession = Depends(get_db)):
-    conversation = await db.get(Conversation, data.conversation_id)
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
 
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-
-    message = Message(**data.model_dump())
+    message = Message(
+        conversation_id=conversation.id,
+        sender_user_id=current_user.id,
+        sender_type="customer",
+        content=data.content,
+    )
 
     db.add(message)
     await db.commit()
     await db.refresh(message)
 
-    return {"message": "Message created", "id": message.id}
+    return {
+        "message": "Message created successfully",
+        "id": message.id,
+        "conversation_id": conversation.id,
+    }
 
 
-# 4. Create Lead
-class LeadInput(BaseModel):
-    user_id: int
-    enquiry_type: str
-    message: str
+# ==========================================
+# 3. CREATE CUSTOMER LEAD
+# ==========================================
 
-
-@router.post("/leads/")
-async def create_lead(data: LeadInput, db: AsyncSession = Depends(get_db)):
-    user = await db.get(User, data.user_id)
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    lead = Lead(**data.model_dump())
+@router.post("/leads/", status_code=status.HTTP_201_CREATED)
+async def create_lead(
+    data: LeadInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    lead = Lead(
+        user_id=current_user.id,
+        enquiry_type=data.enquiry_type,
+        message=data.message,
+    )
 
     db.add(lead)
     await db.commit()
     await db.refresh(lead)
 
-    return {"message": "Lead created", "id": lead.id}
+    return {
+        "message": "Lead created successfully",
+        "id": lead.id,
+        "user_id": current_user.id,
+    }
+
+
+# ==========================================
+# 4. ADMIN-ONLY: VIEW ALL LEADS
+# ==========================================
+
+@router.get("/admin/leads/")
+async def get_all_leads(
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.scalars(
+        select(Lead).order_by(Lead.created_at.desc())
+    )
+
+    leads = result.all()
+
+    return {
+        "message": "Leads retrieved successfully",
+        "total": len(leads),
+        "leads": [
+            {
+                "id": lead.id,
+                "user_id": lead.user_id,
+                "enquiry_type": lead.enquiry_type,
+                "message": lead.message,
+                "status": lead.status,
+                "is_confirmed": lead.is_confirmed,
+            }
+            for lead in leads
+        ],
+    }

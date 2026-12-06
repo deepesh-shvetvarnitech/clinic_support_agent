@@ -3,6 +3,7 @@ import asyncio
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from app.api.auth_routes import router as auth_router
 from app.api.routes import router
 from app.core.logging import get_logger, setup_logging
 from app.core.redis import check_redis_connection
@@ -24,6 +25,7 @@ app = FastAPI(
 
 # Register API routes
 app.include_router(router)
+app.include_router(auth_router)
 
 
 logger.info("Clinic Support API initialized successfully")
@@ -43,7 +45,6 @@ async def root():
 # Health check endpoint
 @app.get("/health")
 async def health_check():
-
     # Check PostgreSQL and Redis simultaneously
     database_result, redis_result = await asyncio.gather(
         check_database_connection(),
@@ -52,7 +53,6 @@ async def health_check():
     )
 
     database_status = "healthy" if database_result is True else "unhealthy"
-
     redis_status = "healthy" if redis_result is True else "unhealthy"
 
     overall_status = (

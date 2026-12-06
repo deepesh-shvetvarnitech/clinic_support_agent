@@ -73,3 +73,56 @@ Write-Host "`n========== 12. RUFF CODE QUALITY ==========" -ForegroundColor Cyan
 ruff --version
 ruff check .
 ruff format --check .
+
+
+
+
+
+Bilkul. Abhi hum aapke Clinic Support Agent project mein Docker, PostgreSQL, Redis aur Alembic start/check karenge. Celery ko bhi check karenge ki uska worker configured hai ya nahi.
+
+Aap already correct project folder aur virtual environment mein ho:
+(venv) PS D:\Company_projects\Internal_project\clinic_support_agent>
+
+
+Step 1 — Docker aur PostgreSQL start karo
+PowerShell mein ye commands ek-ek karke run karo:
+docker info
+
+
+Agar Docker Desktop running nahi hai, toh Docker Desktop open karo aur phir:
+Start-Service postgresql-x64-17
+
+
+PostgreSQL check:
+Get-Service postgresql-x64-17
+
+
+Step 2 — Redis container start karo
+docker compose up -d redis
+
+
+Redis check:
+docker ps
+docker exec clinic_support_redis redis-cli ping
+
+
+Expected
+PONG
+
+
+Step 3 — Alembic migrations
+Alembic koi continuously running server nahi hai. Ye database migrations apply karta hai.
+
+Pehle current migration check karo:
+alembic current
+
+
+Phir latest migration apply/check karo:
+alembic upgrade head
+
+
+Dobara verify:
+alembic current
+
+
+Aapke project ki previously applied migration 2f5c4d96ac67 thi.
