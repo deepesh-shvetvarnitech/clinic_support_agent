@@ -174,3 +174,5 @@ __marimo__/
 .streamlit/secrets.toml
 .idea/
 .vscode/
+# Private user uploads
+private_uploads/

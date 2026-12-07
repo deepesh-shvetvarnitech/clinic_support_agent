@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -19,6 +20,7 @@ from app.db.base import Base
 if TYPE_CHECKING:
     from app.models.admin_note import AdminNote
     from app.models.conversation import Conversation
+    from app.models.customer_profile import CustomerProfile
     from app.models.knowledge_document import KnowledgeDocument
     from app.models.lead import Lead
 
@@ -85,6 +87,13 @@ class User(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+    profile: Mapped[CustomerProfile | None] = relationship(
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
     conversations: Mapped[list[Conversation]] = relationship(
