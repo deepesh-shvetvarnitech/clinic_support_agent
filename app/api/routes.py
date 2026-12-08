@@ -1,7 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_admin, require_customer
@@ -22,6 +24,14 @@ router = APIRouter(
 class ConversationInput(BaseModel):
     title: str = Field(
         default="New conversation",
+        min_length=1,
+        max_length=200,
+    )
+
+
+class ConversationTitleUpdate(BaseModel):
+    title: str = Field(
+        min_length=1,
         max_length=200,
     )
 
@@ -31,51 +41,28 @@ class MessageInput(BaseModel):
     content: str = Field(min_length=1)
 
 
+class ConversationMessageInput(BaseModel):
+    content: str = Field(min_length=1)
+
+
 class LeadInput(BaseModel):
     enquiry_type: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1)
 
 
 # ==========================================
-# 1. CREATE CUSTOMER CONVERSATION
+# COMMON OWNERSHIP CHECK
 # ==========================================
 
-@router.post("/conversations/", status_code=status.HTTP_201_CREATED)
-async def create_conversation(
-    data: ConversationInput,
-    current_user: User = Depends(require_customer),
-    db: AsyncSession = Depends(get_db),
-):
-    conversation = Conversation(
-        user_id=current_user.id,
-        title=data.title,
-    )
-
-    db.add(conversation)
-    await db.commit()
-    await db.refresh(conversation)
-
-    return {
-        "message": "Conversation created successfully",
-        "id": conversation.id,
-        "user_id": current_user.id,
-    }
-
-
-# ==========================================
-# 2. CREATE MESSAGE IN OWN CONVERSATION
-# ==========================================
-
-@router.post("/messages/", status_code=status.HTTP_201_CREATED)
-async def create_message(
-    data: MessageInput,
-    current_user: User = Depends(require_customer),
-    db: AsyncSession = Depends(get_db),
-):
+async def get_owned_conversation(
+    conversation_id: int,
+    user_id: int,
+    db: AsyncSession,
+) -> Conversation:
     conversation = await db.scalar(
         select(Conversation).where(
-            Conversation.id == data.conversation_id,
-            Conversation.user_id == current_user.id,
+            Conversation.id == conversation_id,
+            Conversation.user_id == user_id,
         )
     )
 
@@ -85,26 +72,377 @@ async def create_message(
             detail="Conversation not found",
         )
 
-    message = Message(
+    return conversation
+
+
+# ==========================================
+# MOCK ASSISTANT
+# ==========================================
+
+def get_mock_assistant_response(customer_message: str) -> str:
+    return (
+        "Thank you for contacting our clinic. "
+        "We have received your message. "
+        "Our support team will assist you shortly."
+    )
+
+
+# ==========================================
+# COMMON MESSAGE CREATION
+# ==========================================
+
+async def save_customer_message(
+    conversation: Conversation,
+    content: str,
+    current_user: User,
+    db: AsyncSession,
+):
+    if conversation.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot send messages to an inactive conversation",
+        )
+
+    customer_message = Message(
         conversation_id=conversation.id,
         sender_user_id=current_user.id,
         sender_type="customer",
-        content=data.content,
+        content=content,
     )
 
-    db.add(message)
+    assistant_message = Message(
+        conversation_id=conversation.id,
+        sender_user_id=None,
+        sender_type="assistant",
+        content=get_mock_assistant_response(content),
+    )
+
+    conversation.updated_at = datetime.now(timezone.utc)
+
+    db.add(customer_message)
+    db.add(assistant_message)
+
+    try:
+        await db.commit()
+        await db.refresh(customer_message)
+        await db.refresh(assistant_message)
+    except Exception:
+        await db.rollback()
+        raise
+
+    return customer_message, assistant_message
+
+
+# ==========================================
+# 1. CREATE CONVERSATION
+# ==========================================
+
+@router.post(
+    "/conversations/",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_conversation(
+    data: ConversationInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = Conversation(
+        user_id=current_user.id,
+        title=data.title,
+        status="active",
+    )
+
+    db.add(conversation)
     await db.commit()
-    await db.refresh(message)
+    await db.refresh(conversation)
+
+    return {
+        "message": "Conversation created successfully",
+        "conversation": {
+            "id": conversation.id,
+            "user_id": conversation.user_id,
+            "title": conversation.title,
+            "status": conversation.status,
+            "created_at": conversation.created_at,
+        },
+    }
+
+
+# ==========================================
+# 2. LIST CUSTOMER CONVERSATIONS
+# ==========================================
+
+@router.get("/conversations/")
+async def list_conversations(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    include_archived: bool = False,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Conversation).where(
+        Conversation.user_id == current_user.id
+    )
+
+    if not include_archived:
+        query = query.where(
+            Conversation.status != "archived"
+        )
+
+    total = await db.scalar(
+        select(func.count()).select_from(query.subquery())
+    )
+
+    result = await db.scalars(
+        query
+        .order_by(Conversation.updated_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+
+    conversations = result.all()
+
+    return {
+        "total": total or 0,
+        "skip": skip,
+        "limit": limit,
+        "conversations": [
+            {
+                "id": item.id,
+                "title": item.title,
+                "status": item.status,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            }
+            for item in conversations
+        ],
+    }
+
+
+# ==========================================
+# 3. RETRIEVE SINGLE CONVERSATION
+# ==========================================
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: int,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        conversation_id,
+        current_user.id,
+        db,
+    )
+
+    return {
+        "id": conversation.id,
+        "user_id": conversation.user_id,
+        "title": conversation.title,
+        "status": conversation.status,
+        "created_at": conversation.created_at,
+        "updated_at": conversation.updated_at,
+    }
+
+
+# ==========================================
+# 4. UPDATE CONVERSATION TITLE
+# ==========================================
+
+@router.patch("/conversations/{conversation_id}")
+async def update_conversation_title(
+    conversation_id: int,
+    data: ConversationTitleUpdate,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        conversation_id,
+        current_user.id,
+        db,
+    )
+
+    if conversation.status == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Archived conversation cannot be updated",
+        )
+
+    conversation.title = data.title.strip()
+    conversation.updated_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await db.refresh(conversation)
+
+    return {
+        "message": "Conversation title updated successfully",
+        "id": conversation.id,
+        "title": conversation.title,
+    }
+
+
+# ==========================================
+# 5. ARCHIVE CONVERSATION
+# ==========================================
+
+@router.patch("/conversations/{conversation_id}/archive")
+async def archive_conversation(
+    conversation_id: int,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        conversation_id,
+        current_user.id,
+        db,
+    )
+
+    conversation.status = "archived"
+    conversation.updated_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await db.refresh(conversation)
+
+    return {
+        "message": "Conversation archived successfully",
+        "id": conversation.id,
+        "status": conversation.status,
+    }
+
+
+# ==========================================
+# 6. CREATE MESSAGE - EXISTING API
+# ==========================================
+
+@router.post(
+    "/messages/",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_message(
+    data: MessageInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        data.conversation_id,
+        current_user.id,
+        db,
+    )
+
+    customer_message, assistant_message = await save_customer_message(
+        conversation,
+        data.content,
+        current_user,
+        db,
+    )
 
     return {
         "message": "Message created successfully",
-        "id": message.id,
+        "customer_message": {
+            "id": customer_message.id,
+            "content": customer_message.content,
+            "sender_type": customer_message.sender_type,
+        },
+        "assistant_message": {
+            "id": assistant_message.id,
+            "content": assistant_message.content,
+            "sender_type": assistant_message.sender_type,
+        },
+    }
+
+
+# ==========================================
+# 7. CREATE MESSAGE - NESTED API
+# ==========================================
+
+@router.post(
+    "/conversations/{conversation_id}/messages",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_conversation_message(
+    conversation_id: int,
+    data: ConversationMessageInput,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        conversation_id,
+        current_user.id,
+        db,
+    )
+
+    customer_message, assistant_message = await save_customer_message(
+        conversation,
+        data.content,
+        current_user,
+        db,
+    )
+
+    return {
+        "message": "Chat message created successfully",
+        "customer_message_id": customer_message.id,
+        "assistant_message_id": assistant_message.id,
         "conversation_id": conversation.id,
     }
 
 
 # ==========================================
-# 3. CREATE CUSTOMER LEAD
+# 8. GET MESSAGE HISTORY WITH PAGINATION
+# ==========================================
+
+@router.get(
+    "/conversations/{conversation_id}/messages"
+)
+async def get_message_history(
+    conversation_id: int,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await get_owned_conversation(
+        conversation_id,
+        current_user.id,
+        db,
+    )
+
+    query = select(Message).where(
+        Message.conversation_id == conversation.id
+    )
+
+    total = await db.scalar(
+        select(func.count()).select_from(query.subquery())
+    )
+
+    result = await db.scalars(
+        query
+        .order_by(Message.created_at.asc(), Message.id.asc())
+        .offset(skip)
+        .limit(limit)
+    )
+
+    messages = result.all()
+
+    return {
+        "conversation_id": conversation.id,
+        "total": total or 0,
+        "skip": skip,
+        "limit": limit,
+        "messages": [
+            {
+                "id": item.id,
+                "sender_type": item.sender_type,
+                "sender_user_id": item.sender_user_id,
+                "content": item.content,
+                "created_at": item.created_at,
+            }
+            for item in messages
+        ],
+    }
+
+
+# ==========================================
+# 9. CREATE CUSTOMER LEAD
 # ==========================================
 
 @router.post("/leads/", status_code=status.HTTP_201_CREATED)
@@ -131,7 +469,7 @@ async def create_lead(
 
 
 # ==========================================
-# 4. ADMIN-ONLY: VIEW ALL LEADS
+# 10. ADMIN-ONLY: VIEW ALL LEADS
 # ==========================================
 
 @router.get("/admin/leads/")

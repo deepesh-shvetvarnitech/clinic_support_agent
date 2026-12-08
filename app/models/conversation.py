@@ -1,3 +1,4 @@
+ 
 from __future__ import annotations
 
 from datetime import datetime
@@ -9,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    Text,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -46,6 +48,11 @@ class Conversation(Base):
         nullable=False,
         default="New conversation",
         server_default="New conversation",
+    )
+
+    summary: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
 
     status: Mapped[str] = mapped_column(
