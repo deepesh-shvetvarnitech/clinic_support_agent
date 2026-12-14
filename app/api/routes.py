@@ -1,4 +1,4 @@
-
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import require_admin, require_customer
 from app.db.session import get_db
 from app.models import Conversation, Lead, Message, User
+from app.services.ai_service import generate_ai_response
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -20,6 +22,7 @@ router = APIRouter(
 # ==========================================
 # REQUEST SCHEMAS
 # ==========================================
+
 
 class ConversationInput(BaseModel):
     title: str = Field(
@@ -54,6 +57,7 @@ class LeadInput(BaseModel):
 # COMMON OWNERSHIP CHECK
 # ==========================================
 
+
 async def get_owned_conversation(
     conversation_id: int,
     user_id: int,
@@ -76,20 +80,9 @@ async def get_owned_conversation(
 
 
 # ==========================================
-# MOCK ASSISTANT
+# COMMON MESSAGE CREATION WITH AI
 # ==========================================
 
-def get_mock_assistant_response(customer_message: str) -> str:
-    return (
-        "Thank you for contacting our clinic. "
-        "We have received your message. "
-        "Our support team will assist you shortly."
-    )
-
-
-# ==========================================
-# COMMON MESSAGE CREATION
-# ==========================================
 
 async def save_customer_message(
     conversation: Conversation,
@@ -103,18 +96,48 @@ async def save_customer_message(
             detail="Cannot send messages to an inactive conversation",
         )
 
+    if not content or not content.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Message content cannot be empty.",
+        )
+
+    # Generate the actual AI response.
+    try:
+        ai_response = await generate_ai_response(customer_message=content.strip())
+
+    except Exception:
+        logger.exception(
+            "AI response generation failed for conversation_id=%s",
+            conversation.id,
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The AI assistant is temporarily unavailable. Please try again later."
+            ),
+        ) from None
+
+    # Create customer message.
     customer_message = Message(
         conversation_id=conversation.id,
         sender_user_id=current_user.id,
         sender_type="customer",
-        content=content,
+        content=content.strip(),
     )
 
+    # Create assistant message with LLM metadata.
     assistant_message = Message(
         conversation_id=conversation.id,
         sender_user_id=None,
         sender_type="assistant",
-        content=get_mock_assistant_response(content),
+        content=ai_response.content,
+        llm_provider=ai_response.provider,
+        llm_model=ai_response.model,
+        prompt_tokens=ai_response.prompt_tokens,
+        completion_tokens=ai_response.completion_tokens,
+        total_tokens=ai_response.total_tokens,
     )
 
     conversation.updated_at = datetime.now(timezone.utc)
@@ -124,10 +147,18 @@ async def save_customer_message(
 
     try:
         await db.commit()
+
         await db.refresh(customer_message)
         await db.refresh(assistant_message)
+
     except Exception:
         await db.rollback()
+
+        logger.exception(
+            "Message database save failed for conversation_id=%s",
+            conversation.id,
+        )
+
         raise
 
     return customer_message, assistant_message
@@ -136,6 +167,7 @@ async def save_customer_message(
 # ==========================================
 # 1. CREATE CONVERSATION
 # ==========================================
+
 
 @router.post(
     "/conversations/",
@@ -172,6 +204,7 @@ async def create_conversation(
 # 2. LIST CUSTOMER CONVERSATIONS
 # ==========================================
 
+
 @router.get("/conversations/")
 async def list_conversations(
     skip: int = Query(default=0, ge=0),
@@ -180,24 +213,15 @@ async def list_conversations(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(Conversation).where(
-        Conversation.user_id == current_user.id
-    )
+    query = select(Conversation).where(Conversation.user_id == current_user.id)
 
     if not include_archived:
-        query = query.where(
-            Conversation.status != "archived"
-        )
+        query = query.where(Conversation.status != "archived")
 
-    total = await db.scalar(
-        select(func.count()).select_from(query.subquery())
-    )
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
 
     result = await db.scalars(
-        query
-        .order_by(Conversation.updated_at.desc())
-        .offset(skip)
-        .limit(limit)
+        query.order_by(Conversation.updated_at.desc()).offset(skip).limit(limit)
     )
 
     conversations = result.all()
@@ -222,6 +246,7 @@ async def list_conversations(
 # ==========================================
 # 3. RETRIEVE SINGLE CONVERSATION
 # ==========================================
+
 
 @router.get("/conversations/{conversation_id}")
 async def get_conversation(
@@ -248,6 +273,7 @@ async def get_conversation(
 # ==========================================
 # 4. UPDATE CONVERSATION TITLE
 # ==========================================
+
 
 @router.patch("/conversations/{conversation_id}")
 async def update_conversation_title(
@@ -285,6 +311,7 @@ async def update_conversation_title(
 # 5. ARCHIVE CONVERSATION
 # ==========================================
 
+
 @router.patch("/conversations/{conversation_id}/archive")
 async def archive_conversation(
     conversation_id: int,
@@ -313,6 +340,7 @@ async def archive_conversation(
 # ==========================================
 # 6. CREATE MESSAGE - EXISTING API
 # ==========================================
+
 
 @router.post(
     "/messages/",
@@ -347,6 +375,11 @@ async def create_message(
             "id": assistant_message.id,
             "content": assistant_message.content,
             "sender_type": assistant_message.sender_type,
+            "llm_provider": assistant_message.llm_provider,
+            "llm_model": assistant_message.llm_model,
+            "prompt_tokens": assistant_message.prompt_tokens,
+            "completion_tokens": assistant_message.completion_tokens,
+            "total_tokens": assistant_message.total_tokens,
         },
     }
 
@@ -354,6 +387,7 @@ async def create_message(
 # ==========================================
 # 7. CREATE MESSAGE - NESTED API
 # ==========================================
+
 
 @router.post(
     "/conversations/{conversation_id}/messages",
@@ -390,9 +424,8 @@ async def create_conversation_message(
 # 8. GET MESSAGE HISTORY WITH PAGINATION
 # ==========================================
 
-@router.get(
-    "/conversations/{conversation_id}/messages"
-)
+
+@router.get("/conversations/{conversation_id}/messages")
 async def get_message_history(
     conversation_id: int,
     skip: int = Query(default=0, ge=0),
@@ -406,17 +439,12 @@ async def get_message_history(
         db,
     )
 
-    query = select(Message).where(
-        Message.conversation_id == conversation.id
-    )
+    query = select(Message).where(Message.conversation_id == conversation.id)
 
-    total = await db.scalar(
-        select(func.count()).select_from(query.subquery())
-    )
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
 
     result = await db.scalars(
-        query
-        .order_by(Message.created_at.asc(), Message.id.asc())
+        query.order_by(Message.created_at.asc(), Message.id.asc())
         .offset(skip)
         .limit(limit)
     )
@@ -435,6 +463,11 @@ async def get_message_history(
                 "sender_user_id": item.sender_user_id,
                 "content": item.content,
                 "created_at": item.created_at,
+                "llm_provider": item.llm_provider,
+                "llm_model": item.llm_model,
+                "prompt_tokens": item.prompt_tokens,
+                "completion_tokens": item.completion_tokens,
+                "total_tokens": item.total_tokens,
             }
             for item in messages
         ],
@@ -444,6 +477,7 @@ async def get_message_history(
 # ==========================================
 # 9. CREATE CUSTOMER LEAD
 # ==========================================
+
 
 @router.post("/leads/", status_code=status.HTTP_201_CREATED)
 async def create_lead(
@@ -472,14 +506,13 @@ async def create_lead(
 # 10. ADMIN-ONLY: VIEW ALL LEADS
 # ==========================================
 
+
 @router.get("/admin/leads/")
 async def get_all_leads(
     current_admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.scalars(
-        select(Lead).order_by(Lead.created_at.desc())
-    )
+    result = await db.scalars(select(Lead).order_by(Lead.created_at.desc()))
 
     leads = result.all()
 

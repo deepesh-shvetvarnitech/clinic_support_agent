@@ -1,3 +1,4 @@
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +38,17 @@ class Settings(BaseSettings):
     # Language settings
     default_language: str = "pt-BR"
     supported_languages: str = "pt-BR,en"
+
+    # LLM provider settings
+    llm_provider: str = "gemini"
+    llm_model: str = "gemini-3.5-flash-lite"
+    gemini_api_key: str | None = None
+
+    # LLM request settings
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 2
+    llm_temperature: float = 0.2
+    llm_max_tokens: int = 1000
 
     model_config = SettingsConfigDict(
         env_file=".env",
