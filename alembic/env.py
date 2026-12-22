@@ -1,7 +1,9 @@
 import asyncio
+import os
 from logging.config import fileConfig
 
 from sqlalchemy import pool
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401
@@ -14,18 +16,21 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-
 target_metadata = Base.metadata
 
-# Database URL centralized settings se milega
-database_url = settings.database_url
+# Keep SQLAlchemy URL object so the actual password is preserved.
+database_url = make_url(settings.database_url)
+
+# Windows host uses localhost.
+# Docker/Linux retains host.docker.internal.
+if os.name == "nt":
+    database_url = database_url.set(host="localhost")
 
 
 def run_migrations_offline() -> None:
     """Run migrations without creating a database connection."""
-
     context.configure(
-        url=database_url,
+        url=database_url.render_as_string(hide_password=False),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -38,7 +43,6 @@ def run_migrations_offline() -> None:
 
 def do_run_migrations(connection) -> None:
     """Configure and run migrations using a synchronous connection."""
-
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
@@ -51,7 +55,6 @@ def do_run_migrations(connection) -> None:
 
 async def run_async_migrations() -> None:
     """Create an async engine and run migrations."""
-
     connectable = create_async_engine(
         database_url,
         poolclass=pool.NullPool,
@@ -66,7 +69,6 @@ async def run_async_migrations() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations using an asynchronous database connection."""
-
     asyncio.run(run_async_migrations())
 
 

@@ -1,4 +1,3 @@
-
 def get_system_prompt(language: str) -> str:
     """Return the clinic assistant system prompt in the requested language."""
 

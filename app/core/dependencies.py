@@ -1,4 +1,3 @@
-
 import json
 
 from fastapi import Depends, HTTPException, status
@@ -12,7 +11,6 @@ from app.core.redis import redis_client
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models import User
-
 
 bearer_scheme = HTTPBearer(auto_error=False)
 

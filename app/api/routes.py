@@ -8,7 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_admin, require_customer
 from app.db.session import get_db
-from app.models import Conversation, Lead, Message, User
+from app.models import (
+    Conversation,
+    KnowledgeSourceTrace,
+    Lead,
+    Message,
+    User,
+)
 from app.services.ai_service import generate_ai_response
 
 logger = logging.getLogger(__name__)
@@ -50,7 +56,7 @@ class ConversationMessageInput(BaseModel):
 
 class LeadInput(BaseModel):
     enquiry_type: str = Field(min_length=1, max_length=100)
-    message: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=10000)
 
 
 # ==========================================
@@ -80,6 +86,29 @@ async def get_owned_conversation(
 
 
 # ==========================================
+# COMMON SOURCE TRACE SERIALIZER
+# ==========================================
+
+
+def serialize_source_trace(source: KnowledgeSourceTrace) -> dict:
+    return {
+        "id": source.id,
+        "message_id": source.message_id,
+        "document_id": source.document_id,
+        "chunk_id": source.chunk_id,
+        "document_title": source.document_title,
+        "source_type": source.source_type,
+        "chunk_index": source.chunk_index,
+        "source_page": source.source_page,
+        "similarity": source.similarity,
+        "semantic_rank": source.semantic_rank,
+        "keyword_rank": source.keyword_rank,
+        "rrf_score": source.rrf_score,
+        "created_at": source.created_at,
+    }
+
+
+# ==========================================
 # COMMON MESSAGE CREATION WITH AI
 # ==========================================
 
@@ -104,7 +133,10 @@ async def save_customer_message(
 
     # Generate the actual AI response.
     try:
-        ai_response = await generate_ai_response(customer_message=content.strip())
+        ai_response = await generate_ai_response(
+            customer_message=content.strip(),
+            db=db,
+        )
 
     except Exception:
         logger.exception(
@@ -146,6 +178,28 @@ async def save_customer_message(
     db.add(assistant_message)
 
     try:
+        # Generate message IDs before saving source traces.
+        await db.flush()
+
+        # Save retrieved knowledge sources against assistant message.
+        for source in ai_response.sources:
+            source_trace = KnowledgeSourceTrace(
+                message_id=assistant_message.id,
+                document_id=source.document_id,
+                chunk_id=source.chunk_id,
+                document_title=source.document_title,
+                source_type=source.source_type,
+                chunk_index=source.chunk_index,
+                source_page=source.source_page,
+                similarity=source.similarity,
+                semantic_rank=source.semantic_rank,
+                keyword_rank=source.keyword_rank,
+                rrf_score=source.rrf_score,
+            )
+
+            db.add(source_trace)
+
+        # Messages and source traces are committed together.
         await db.commit()
 
         await db.refresh(customer_message)
@@ -530,4 +584,96 @@ async def get_all_leads(
             }
             for lead in leads
         ],
+    }
+
+
+# ==========================================
+# 11. ADMIN-ONLY: MESSAGE SOURCE TRACEABILITY
+# ==========================================
+
+
+@router.get("/admin/messages/")
+async def get_all_messages(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Message)
+
+    total = await db.scalar(
+        select(func.count()).select_from(Message)
+    )
+
+    result = await db.scalars(
+        query.order_by(
+            Message.created_at.desc(),
+            Message.id.desc(),
+        )
+        .offset(skip)
+        .limit(limit)
+    )
+
+    messages = result.all()
+
+    return {
+        "message": "Messages retrieved successfully",
+        "total": total or 0,
+        "skip": skip,
+        "limit": limit,
+        "messages": [
+            {
+                "id": item.id,
+                "conversation_id": item.conversation_id,
+                "sender_type": item.sender_type,
+                "sender_user_id": item.sender_user_id,
+                "content": item.content,
+                "created_at": item.created_at,
+            }
+            for item in messages
+        ],
+    }
+
+# ==========================================
+# 12. ADMIN-ONLY: CONVERSATION SOURCE TRACEABILITY
+# ==========================================
+
+
+@router.get("/admin/conversations/{conversation_id}/sources")
+async def get_conversation_sources(
+    conversation_id: int,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    conversation = await db.scalar(
+        select(Conversation).where(Conversation.id == conversation_id)
+    )
+
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        )
+
+    result = await db.scalars(
+        select(KnowledgeSourceTrace)
+        .join(
+            Message,
+            KnowledgeSourceTrace.message_id == Message.id,
+        )
+        .where(Message.conversation_id == conversation_id)
+        .order_by(
+            KnowledgeSourceTrace.created_at.asc(),
+            KnowledgeSourceTrace.id.asc(),
+        )
+    )
+
+    sources = result.all()
+
+    return {
+        "message": "Conversation sources retrieved successfully",
+        "conversation_id": conversation_id,
+        "conversation_title": conversation.title,
+        "total": len(sources),
+        "sources": [serialize_source_trace(source) for source in sources],
     }

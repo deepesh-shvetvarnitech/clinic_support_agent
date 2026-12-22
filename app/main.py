@@ -1,10 +1,10 @@
-
 import asyncio
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from app.api.auth_routes import router as auth_router
+from app.api.knowledge_routes import router as knowledge_router
 from app.api.profile_routes import router as profile_router
 from app.api.routes import router
 from app.core.logging import get_logger, setup_logging
@@ -29,6 +29,7 @@ app = FastAPI(
 app.include_router(router)
 app.include_router(auth_router)
 app.include_router(profile_router)
+app.include_router(knowledge_router)
 
 
 logger.info("Clinic Support API initialized successfully")

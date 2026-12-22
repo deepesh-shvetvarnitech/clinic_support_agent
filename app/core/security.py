@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -54,9 +53,7 @@ def create_access_token(user_id: int) -> tuple[str, str]:
     return create_token(
         subject=str(user_id),
         token_type="access",
-        expires_delta=timedelta(
-            minutes=settings.access_token_expire_minutes
-        ),
+        expires_delta=timedelta(minutes=settings.access_token_expire_minutes),
     )
 
 
@@ -66,9 +63,7 @@ def create_refresh_token(user_id: int) -> tuple[str, str]:
     return create_token(
         subject=str(user_id),
         token_type="refresh",
-        expires_delta=timedelta(
-            days=settings.refresh_token_expire_days
-        ),
+        expires_delta=timedelta(days=settings.refresh_token_expire_days),
     )
 
 
@@ -78,9 +73,7 @@ def create_verification_token(user_id: int) -> tuple[str, str]:
     return create_token(
         subject=str(user_id),
         token_type="email_verification",
-        expires_delta=timedelta(
-            minutes=settings.verification_token_expire_minutes
-        ),
+        expires_delta=timedelta(minutes=settings.verification_token_expire_minutes),
     )
 
 
@@ -90,9 +83,7 @@ def create_password_reset_token(user_id: int) -> tuple[str, str]:
     return create_token(
         subject=str(user_id),
         token_type="password_reset",
-        expires_delta=timedelta(
-            minutes=settings.password_reset_token_expire_minutes
-        ),
+        expires_delta=timedelta(minutes=settings.password_reset_token_expire_minutes),
     )
 
 

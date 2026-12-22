@@ -8,9 +8,7 @@ from app.models import User
 
 async def list_admins():
     async with AsyncSessionLocal() as db:
-        result = await db.scalars(
-            select(User).where(User.role == "admin")
-        )
+        result = await db.scalars(select(User).where(User.role == "admin"))
 
         admins = result.all()
 

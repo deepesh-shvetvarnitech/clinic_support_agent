@@ -1,17 +1,16 @@
-
 import asyncio
 from getpass import getpass
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from app.core.security import hash_password
 from app.db.session import AsyncSessionLocal
 from app.models import User
 
 
-async def create_initial_admin() -> None:
-    print("\n=== Initial Admin Account Creation ===\n")
+async def create_admin_account() -> None:
+    print("\n=== Create Admin Account ===\n")
 
     email = input("Admin email: ").strip().lower()
     full_name = input("Admin full name: ").strip()
@@ -39,25 +38,10 @@ async def create_initial_admin() -> None:
 
     async with AsyncSessionLocal() as db:
         async with db.begin():
+            # Prevent simultaneous admin creation conflicts.
+            await db.execute(text("SELECT pg_advisory_xact_lock(726381920)"))
 
-            # PostgreSQL advisory lock prevents simultaneous bootstrapping.
-            await db.execute(
-                text("SELECT pg_advisory_xact_lock(726381920)")
-            )
-
-            admin_count = await db.scalar(
-                select(func.count())
-                .select_from(User)
-                .where(User.role == "admin")
-            )
-
-            if admin_count:
-                print("Error: An admin account already exists.")
-                return
-
-            existing_user = await db.scalar(
-                select(User).where(User.email == email)
-            )
+            existing_user = await db.scalar(select(User).where(User.email == email))
 
             if existing_user:
                 print("Error: This email is already registered.")
@@ -77,10 +61,13 @@ async def create_initial_admin() -> None:
 
             admin_id = admin.id
 
-    print("\nInitial admin created successfully.")
+    print("\nAdmin created successfully!")
     print(f"Admin ID: {admin_id}")
     print(f"Admin email: {email}")
+    print("Role: admin")
+    print("Active: True")
+    print("Verified: True")
 
 
 if __name__ == "__main__":
-    asyncio.run(create_initial_admin())
+    asyncio.run(create_admin_account())

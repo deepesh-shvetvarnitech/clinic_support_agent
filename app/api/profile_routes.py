@@ -1,4 +1,3 @@
-
 from fastapi import (
     APIRouter,
     Depends,
@@ -23,11 +22,10 @@ from app.services.file_storage import (
     file_storage,
 )
 from app.services.file_validation import (
-    ImageValidationError,
     MAX_PROFILE_IMAGE_SIZE,
+    ImageValidationError,
     validate_profile_image,
 )
-
 
 router = APIRouter(
     prefix="/api/v1/profile",
@@ -46,9 +44,7 @@ async def get_my_profile(
     """Retrieve the authenticated customer's own profile."""
 
     profile = await db.scalar(
-        select(CustomerProfile).where(
-            CustomerProfile.user_id == current_user.id
-        )
+        select(CustomerProfile).where(CustomerProfile.user_id == current_user.id)
     )
 
     if profile is None:
@@ -72,9 +68,7 @@ async def update_my_profile(
     """Create or update only the authenticated customer's profile."""
 
     profile = await db.scalar(
-        select(CustomerProfile).where(
-            CustomerProfile.user_id == current_user.id
-        )
+        select(CustomerProfile).where(CustomerProfile.user_id == current_user.id)
     )
 
     if profile is None:
@@ -130,9 +124,7 @@ async def upload_profile_image(
             ) from exc
 
         profile = await db.scalar(
-            select(CustomerProfile).where(
-                CustomerProfile.user_id == current_user.id
-            )
+            select(CustomerProfile).where(CustomerProfile.user_id == current_user.id)
         )
 
         if profile is None:
@@ -141,15 +133,11 @@ async def upload_profile_image(
             await db.flush()
 
         existing_image = await db.scalar(
-            select(ProfileImage).where(
-                ProfileImage.profile_id == profile.id
-            )
+            select(ProfileImage).where(ProfileImage.profile_id == profile.id)
         )
 
         old_storage_key = (
-            existing_image.storage_key
-            if existing_image is not None
-            else None
+            existing_image.storage_key if existing_image is not None else None
         )
 
         try:
@@ -211,9 +199,7 @@ async def get_my_profile_image(
     """Retrieve only the authenticated customer's own image."""
 
     profile = await db.scalar(
-        select(CustomerProfile).where(
-            CustomerProfile.user_id == current_user.id
-        )
+        select(CustomerProfile).where(CustomerProfile.user_id == current_user.id)
     )
 
     if profile is None:
@@ -223,9 +209,7 @@ async def get_my_profile_image(
         )
 
     image_record = await db.scalar(
-        select(ProfileImage).where(
-            ProfileImage.profile_id == profile.id
-        )
+        select(ProfileImage).where(ProfileImage.profile_id == profile.id)
     )
 
     if image_record is None:
@@ -260,9 +244,7 @@ async def delete_my_profile_image(
     """Delete only the authenticated customer's own image."""
 
     profile = await db.scalar(
-        select(CustomerProfile).where(
-            CustomerProfile.user_id == current_user.id
-        )
+        select(CustomerProfile).where(CustomerProfile.user_id == current_user.id)
     )
 
     if profile is None:
@@ -272,9 +254,7 @@ async def delete_my_profile_image(
         )
 
     image_record = await db.scalar(
-        select(ProfileImage).where(
-            ProfileImage.profile_id == profile.id
-        )
+        select(ProfileImage).where(ProfileImage.profile_id == profile.id)
     )
 
     if image_record is None:
@@ -294,6 +274,4 @@ async def delete_my_profile_image(
         # Database record is deleted; orphaned file needs cleanup.
         pass
 
-    return {
-        "message": "Profile image deleted successfully."
-    }
+    return {"message": "Profile image deleted successfully."}

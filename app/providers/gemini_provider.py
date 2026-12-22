@@ -1,5 +1,3 @@
-
-
 import asyncio
 import logging
 
@@ -96,24 +94,17 @@ class GeminiProvider:
                     content=response_text.strip(),
                     provider="gemini",
                     model=settings.llm_model,
-                    prompt_tokens=(
-                        usage.prompt_token_count if usage else 0
-                    ),
-                    completion_tokens=(
-                        usage.candidates_token_count if usage else 0
-                    ),
-                    total_tokens=(
-                        usage.total_token_count if usage else 0
-                    ),
+                    prompt_tokens=(usage.prompt_token_count if usage else 0),
+                    completion_tokens=(usage.candidates_token_count if usage else 0),
+                    total_tokens=(usage.total_token_count if usage else 0),
                 )
 
             except Exception as exc:
                 status_code = getattr(exc, "code", None)
 
-                retryable = (
-                    isinstance(exc, (TimeoutError, asyncio.TimeoutError))
-                    or status_code in (408, 429, 500, 502, 503, 504)
-                )
+                retryable = isinstance(
+                    exc, (TimeoutError, asyncio.TimeoutError)
+                ) or status_code in (408, 429, 500, 502, 503, 504)
 
                 if not retryable or attempt == max_attempts - 1:
                     logger.exception(

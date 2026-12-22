@@ -10,6 +10,4 @@ def get_llm_provider():
     if provider_name == "gemini":
         return GeminiProvider()
 
-    raise ValueError(
-        f"Unsupported LLM provider: {provider_name}"
-    )
+    raise ValueError(f"Unsupported LLM provider: {provider_name}")

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.knowledge_chunk import KnowledgeChunk
     from app.models.user import User
 
 
@@ -33,10 +34,7 @@ class KnowledgeDocument(Base):
             name="ck_knowledge_documents_source_type",
         ),
         Index("ix_knowledge_documents_status", "status"),
-        Index(
-            "ix_knowledge_documents_uploaded_by",
-            "uploaded_by_user_id",
-        ),
+        Index("ix_knowledge_documents_uploaded_by", "uploaded_by_user_id"),
         Index("ix_knowledge_documents_created_at", "created_at"),
     )
 
@@ -54,6 +52,16 @@ class KnowledgeDocument(Base):
 
     source_uri: Mapped[str | None] = mapped_column(
         String(1000),
+        nullable=True,
+    )
+
+    fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    file_storage_key: Mapped[str | None] = mapped_column(
+        String(255),
         nullable=True,
     )
 
@@ -98,4 +106,10 @@ class KnowledgeDocument(Base):
     approved_by: Mapped[User | None] = relationship(
         back_populates="approved_documents",
         foreign_keys=[approved_by_user_id],
+    )
+
+    chunks: Mapped[list[KnowledgeChunk]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )

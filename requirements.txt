@@ -61,3 +61,4 @@ ruff>=0.9,<1.0
 
 Pillow>=11.0,<13.0
 google-genai
+pinecone>=10,<11

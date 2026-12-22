@@ -3,7 +3,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.rate_limiter import rate_limit
+
 from app.core.config import settings
 from app.core.security import hash_password, verify_password
 from app.db.session import get_db

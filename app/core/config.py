@@ -1,4 +1,4 @@
-
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +50,29 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.2
     llm_max_tokens: int = 1000
 
+    # Knowledge embedding settings
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_embedding_output_dimensionality: int = 768
+    embedding_max_retries: int = 2
+
+    # Knowledge chunking settings
+    knowledge_chunk_size: int = 600
+    knowledge_chunk_overlap: int = 150
+
+    # Knowledge extraction settings
+    knowledge_max_file_size_mb: int = 10
+    knowledge_max_website_size_mb: int = 5
+    knowledge_max_extracted_characters: int = 200000
+
+    # RAG retrieval settings
+    rag_top_k: int = 5
+    rag_similarity_threshold: float = 0.60
+
+    # Pinecone settings
+    pinecone_api_key: SecretStr | None = None
+    pinecone_index_name: str = "clinic-support-knowledge"
+    pinecone_namespace: str = "clinic-support"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -58,5 +81,4 @@ class Settings(BaseSettings):
     )
 
 
-# Centralized settings object
 settings = Settings()

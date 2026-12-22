@@ -1,13 +1,9 @@
-
 import uuid
 from pathlib import Path
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-STORAGE_ROOT = (
-    PROJECT_ROOT / "private_uploads" / "profile_images"
-).resolve()
+STORAGE_ROOT = (PROJECT_ROOT / "private_uploads" / "profile_images").resolve()
 
 ALLOWED_EXTENSIONS = {
     ".jpg",

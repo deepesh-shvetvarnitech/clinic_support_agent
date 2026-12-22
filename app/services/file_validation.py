@@ -1,8 +1,6 @@
-
 from io import BytesIO
 
 from PIL import Image, UnidentifiedImageError
-
 
 MAX_PROFILE_IMAGE_SIZE = 1 * 1024 * 1024  # 1 MB
 
@@ -35,9 +33,7 @@ def validate_profile_image(file_data: bytes) -> dict:
         raise ImageValidationError("Image file cannot be empty.")
 
     if len(file_data) > MAX_PROFILE_IMAGE_SIZE:
-        raise ImageValidationError(
-            "Image size must not exceed 1 MB."
-        )
+        raise ImageValidationError("Image size must not exceed 1 MB.")
 
     try:
         with Image.open(BytesIO(file_data)) as image:
@@ -53,9 +49,7 @@ def validate_profile_image(file_data: bytes) -> dict:
                 or image.height <= 0
                 or image.width * image.height > MAX_IMAGE_PIXELS
             ):
-                raise ImageValidationError(
-                    "Image dimensions are invalid or too large."
-                )
+                raise ImageValidationError("Image dimensions are invalid or too large.")
 
             image.verify()
 
@@ -71,9 +65,7 @@ def validate_profile_image(file_data: bytes) -> dict:
         ValueError,
         Image.DecompressionBombError,
     ) as exc:
-        raise ImageValidationError(
-            "Uploaded file is not a valid image."
-        ) from exc
+        raise ImageValidationError("Uploaded file is not a valid image.") from exc
 
     return {
         "extension": ALLOWED_IMAGE_FORMATS[image_format]["extension"],
