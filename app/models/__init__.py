@@ -1,5 +1,6 @@
-from app.models.admin_note import AdminNote
+﻿from app.models.admin_note import AdminNote
 from app.models.conversation import Conversation
+from app.models.customer_memory import CustomerMemory
 from app.models.customer_profile import CustomerProfile
 from app.models.knowledge_chunk import KnowledgeChunk
 from app.models.knowledge_document import KnowledgeDocument
@@ -12,6 +13,7 @@ from app.models.user import User
 __all__ = [
     "AdminNote",
     "Conversation",
+    "CustomerMemory",
     "CustomerProfile",
     "KnowledgeChunk",
     "KnowledgeDocument",

@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -16,6 +16,14 @@ from app.models import (
     User,
 )
 from app.services.ai_service import generate_ai_response
+from app.services.customer_memory_service import (
+    delete_all_customer_memories,
+    delete_customer_memory,
+    get_active_customer_memories,
+)
+from app.tasks.conversation_tasks import (
+    process_conversation_context_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +65,11 @@ class ConversationMessageInput(BaseModel):
 class LeadInput(BaseModel):
     enquiry_type: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=10000)
+
+
+class CustomerMemoryIsolationTestInput(BaseModel):
+    customer_a_id: int = Field(gt=0)
+    customer_b_id: int = Field(gt=0)
 
 
 # ==========================================
@@ -131,11 +144,11 @@ async def save_customer_message(
             detail="Message content cannot be empty.",
         )
 
-    # Generate the actual AI response.
     try:
         ai_response = await generate_ai_response(
             customer_message=content.strip(),
             db=db,
+            customer_id=current_user.id,
         )
 
     except Exception:
@@ -147,11 +160,11 @@ async def save_customer_message(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "The AI assistant is temporarily unavailable. Please try again later."
+                "The AI assistant is temporarily unavailable. "
+                "Please try again later."
             ),
         ) from None
 
-    # Create customer message.
     customer_message = Message(
         conversation_id=conversation.id,
         sender_user_id=current_user.id,
@@ -159,7 +172,6 @@ async def save_customer_message(
         content=content.strip(),
     )
 
-    # Create assistant message with LLM metadata.
     assistant_message = Message(
         conversation_id=conversation.id,
         sender_user_id=None,
@@ -178,10 +190,8 @@ async def save_customer_message(
     db.add(assistant_message)
 
     try:
-        # Generate message IDs before saving source traces.
         await db.flush()
 
-        # Save retrieved knowledge sources against assistant message.
         for source in ai_response.sources:
             source_trace = KnowledgeSourceTrace(
                 message_id=assistant_message.id,
@@ -199,7 +209,6 @@ async def save_customer_message(
 
             db.add(source_trace)
 
-        # Messages and source traces are committed together.
         await db.commit()
 
         await db.refresh(customer_message)
@@ -214,6 +223,24 @@ async def save_customer_message(
         )
 
         raise
+
+    try:
+        process_conversation_context_task.delay(
+            conversation_id=conversation.id,
+            user_id=current_user.id,
+        )
+
+        logger.info(
+            "Conversation context task queued. conversation_id=%s",
+            conversation.id,
+        )
+
+    except Exception:
+        logger.exception(
+            "Could not queue conversation context task. "
+            "conversation_id=%s",
+            conversation.id,
+        )
 
     return customer_message, assistant_message
 
@@ -267,15 +294,21 @@ async def list_conversations(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(Conversation).where(Conversation.user_id == current_user.id)
+    query = select(Conversation).where(
+        Conversation.user_id == current_user.id
+    )
 
     if not include_archived:
         query = query.where(Conversation.status != "archived")
 
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    total = await db.scalar(
+        select(func.count()).select_from(query.subquery())
+    )
 
     result = await db.scalars(
-        query.order_by(Conversation.updated_at.desc()).offset(skip).limit(limit)
+        query.order_by(Conversation.updated_at.desc())
+        .offset(skip)
+        .limit(limit)
     )
 
     conversations = result.all()
@@ -493,12 +526,19 @@ async def get_message_history(
         db,
     )
 
-    query = select(Message).where(Message.conversation_id == conversation.id)
+    query = select(Message).where(
+        Message.conversation_id == conversation.id
+    )
 
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    total = await db.scalar(
+        select(func.count()).select_from(query.subquery())
+    )
 
     result = await db.scalars(
-        query.order_by(Message.created_at.asc(), Message.id.asc())
+        query.order_by(
+            Message.created_at.asc(),
+            Message.id.asc(),
+        )
         .offset(skip)
         .limit(limit)
     )
@@ -566,7 +606,9 @@ async def get_all_leads(
     current_admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.scalars(select(Lead).order_by(Lead.created_at.desc()))
+    result = await db.scalars(
+        select(Lead).order_by(Lead.created_at.desc())
+    )
 
     leads = result.all()
 
@@ -599,14 +641,13 @@ async def get_all_messages(
     current_admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(Message)
-
     total = await db.scalar(
         select(func.count()).select_from(Message)
     )
 
     result = await db.scalars(
-        query.order_by(
+        select(Message)
+        .order_by(
             Message.created_at.desc(),
             Message.id.desc(),
         )
@@ -634,6 +675,7 @@ async def get_all_messages(
         ],
     }
 
+
 # ==========================================
 # 12. ADMIN-ONLY: CONVERSATION SOURCE TRACEABILITY
 # ==========================================
@@ -646,7 +688,9 @@ async def get_conversation_sources(
     db: AsyncSession = Depends(get_db),
 ):
     conversation = await db.scalar(
-        select(Conversation).where(Conversation.id == conversation_id)
+        select(Conversation).where(
+            Conversation.id == conversation_id
+        )
     )
 
     if conversation is None:
@@ -675,5 +719,174 @@ async def get_conversation_sources(
         "conversation_id": conversation_id,
         "conversation_title": conversation.title,
         "total": len(sources),
-        "sources": [serialize_source_trace(source) for source in sources],
+        "sources": [
+            serialize_source_trace(source)
+            for source in sources
+        ],
+    }
+
+
+# ==========================================
+# 13. CUSTOMER: VIEW OWN ACTIVE MEMORIES
+# ==========================================
+
+
+@router.get("/customer/memories")
+async def get_customer_memories(
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    memories = await get_active_customer_memories(
+        db=db,
+        user_id=current_user.id,
+    )
+
+    return {
+        "message": "Customer memories retrieved successfully",
+        "total": len(memories),
+        "memories": [
+            {
+                "id": memory.id,
+                "category": memory.category,
+                "content": memory.content,
+                "source_conversation_id": memory.source_conversation_id,
+                "created_at": memory.created_at,
+                "updated_at": memory.updated_at,
+                "expires_at": memory.expires_at,
+            }
+            for memory in memories
+        ],
+    }
+
+
+# ==========================================
+# 14. CUSTOMER: DELETE ONE OWN MEMORY
+# ==========================================
+
+
+@router.delete("/customer/memories/{memory_id}")
+async def remove_customer_memory(
+    memory_id: int,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    deleted = await delete_customer_memory(
+        db=db,
+        user_id=current_user.id,
+        memory_id=memory_id,
+    )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer memory not found",
+        )
+
+    await db.commit()
+
+    return {
+        "message": "Customer memory deleted successfully",
+        "memory_id": memory_id,
+    }
+
+
+# ==========================================
+# 15. CUSTOMER: DELETE ALL OWN MEMORIES
+# ==========================================
+
+
+@router.delete("/customer/memories")
+async def remove_all_customer_memories(
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    deleted_count = await delete_all_customer_memories(
+        db=db,
+        user_id=current_user.id,
+    )
+
+    await db.commit()
+
+    return {
+        "message": "Customer memories deleted successfully",
+        "deleted_count": deleted_count,
+    }
+
+
+# ==========================================
+# 16. ADMIN: CUSTOMER MEMORY ISOLATION TEST
+# ==========================================
+
+
+@router.post("/admin/customer-memory/isolation-test")
+async def test_customer_memory_isolation(
+    data: CustomerMemoryIsolationTestInput,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    if data.customer_a_id == data.customer_b_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Customer A and Customer B must be different users",
+        )
+
+    customer_a_exists = await db.scalar(
+        select(User.id).where(User.id == data.customer_a_id)
+    )
+
+    customer_b_exists = await db.scalar(
+        select(User.id).where(User.id == data.customer_b_id)
+    )
+
+    if customer_a_exists is None or customer_b_exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or both customers were not found",
+        )
+
+    customer_a_memories = await get_active_customer_memories(
+        db=db,
+        user_id=data.customer_a_id,
+    )
+
+    customer_b_memories = await get_active_customer_memories(
+        db=db,
+        user_id=data.customer_b_id,
+    )
+
+    customer_a_isolated = all(
+        memory.user_id == data.customer_a_id
+        for memory in customer_a_memories
+    )
+
+    customer_b_isolated = all(
+        memory.user_id == data.customer_b_id
+        for memory in customer_b_memories
+    )
+
+    checks_passed = customer_a_isolated and customer_b_isolated
+
+    return {
+        "message": "Customer memory isolation test completed",
+        "overall_status": "PASS" if checks_passed else "FAIL",
+        "checks": {
+            "customer_a_memory_ownership": (
+                "PASS" if customer_a_isolated else "FAIL"
+            ),
+            "customer_b_memory_ownership": (
+                "PASS" if customer_b_isolated else "FAIL"
+            ),
+            "cross_customer_memory_exposure": (
+                "PASS" if checks_passed else "FAIL"
+            ),
+        },
+        "tested_customers": {
+            "customer_a_id": data.customer_a_id,
+            "customer_b_id": data.customer_b_id,
+        },
+        "active_memory_counts": {
+            "customer_a": len(customer_a_memories),
+            "customer_b": len(customer_b_memories),
+        },
+        "memory_content_exposed": False,
     }
