@@ -1,4 +1,4 @@
-﻿from types import SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -56,7 +56,11 @@ async def test_generate_ai_response_with_retrieved_context():
         sources=[
             SimpleNamespace(
                 document_id=1,
+                document_title="Clinic FAQ",
+                source_type="text",
                 chunk_id=10,
+                chunk_index=0,
+                similarity=0.85,
             )
         ],
     )

@@ -18,6 +18,7 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.admin_note import AdminNote
+    from app.models.lead import Lead
     from app.models.message import Message
     from app.models.user import User
 
@@ -85,6 +86,11 @@ class Conversation(Base):
     )
 
     admin_notes: Mapped[list[AdminNote]] = relationship(
+        back_populates="conversation",
+        passive_deletes="all",
+    )
+
+    leads: Mapped[list[Lead]] = relationship(
         back_populates="conversation",
         passive_deletes="all",
     )

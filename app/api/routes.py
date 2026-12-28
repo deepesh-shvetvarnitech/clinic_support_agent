@@ -1,4 +1,5 @@
-﻿import logging
+﻿
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -6,20 +7,31 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.language import detect_language
 from app.core.dependencies import require_admin, require_customer
 from app.db.session import get_db
 from app.models import (
     Conversation,
     KnowledgeSourceTrace,
     Lead,
+    LeadAdminNote,
+    LeadEnquiryDraft,
     Message,
     User,
 )
+from app.models.lead_status_history import LeadStatusHistory
 from app.services.ai_service import generate_ai_response
 from app.services.customer_memory_service import (
     delete_all_customer_memories,
     delete_customer_memory,
     get_active_customer_memories,
+)
+from app.services.lead_enquiry_service import (
+    confirm_enquiry_draft,
+    create_enquiry_draft,
+)
+from app.services.lead_qualification_service import (
+    classify_customer_enquiry,
 )
 from app.tasks.conversation_tasks import (
     process_conversation_context_task,
@@ -65,6 +77,20 @@ class ConversationMessageInput(BaseModel):
 class LeadInput(BaseModel):
     enquiry_type: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=10000)
+
+
+class LeadEnquiryDraftInput(BaseModel):
+    conversation_id: int = Field(gt=0)
+    enquiry_type: str = Field(min_length=1, max_length=100)
+    message: str = Field(min_length=1, max_length=10000)
+
+
+class AdminLeadStatusUpdate(BaseModel):
+    status: str = Field(pattern=r"^(new|contacted|closed)$")
+
+
+class LeadAdminNoteInput(BaseModel):
+    note: str = Field(min_length=1, max_length=5000)
 
 
 class CustomerMemoryIsolationTestInput(BaseModel):
@@ -172,11 +198,34 @@ async def save_customer_message(
         content=content.strip(),
     )
 
+    assistant_content = ai_response.content
+    qualification = classify_customer_enquiry(content.strip())
+
+    if qualification.qualifies:
+        detected_language = detect_language(content.strip())
+
+        if detected_language == "en":
+            enquiry_prompt = (
+                "Would you like me to submit this as an enquiry "
+                "so the clinic team can contact you? "
+                "Reply yes if you would like to proceed."
+            )
+        else:
+            enquiry_prompt = (
+                "Gostaria que eu registrasse esta solicitação "
+                "para que a equipe da clínica entre em contato "
+                "com você? Responda sim se desejar continuar."
+            )
+
+        assistant_content = (
+            f"{assistant_content.rstrip()}\n\n{enquiry_prompt}"
+        )
+
     assistant_message = Message(
         conversation_id=conversation.id,
         sender_user_id=None,
         sender_type="assistant",
-        content=ai_response.content,
+        content=assistant_content,
         llm_provider=ai_response.provider,
         llm_model=ai_response.model,
         prompt_tokens=ai_response.prompt_tokens,
@@ -569,35 +618,174 @@ async def get_message_history(
 
 
 # ==========================================
-# 9. CREATE CUSTOMER LEAD
+# 9. CUSTOMER: CREATE ENQUIRY DRAFT
 # ==========================================
 
 
-@router.post("/leads/", status_code=status.HTTP_201_CREATED)
-async def create_lead(
-    data: LeadInput,
+@router.post(
+    "/leads/drafts",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_lead_enquiry_draft(
+    data: LeadEnquiryDraftInput,
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ):
-    lead = Lead(
+    draft = await create_enquiry_draft(
+        db=db,
         user_id=current_user.id,
+        conversation_id=data.conversation_id,
         enquiry_type=data.enquiry_type,
         message=data.message,
     )
 
-    db.add(lead)
-    await db.commit()
-    await db.refresh(lead)
-
     return {
-        "message": "Lead created successfully",
-        "id": lead.id,
-        "user_id": current_user.id,
+        "message": "Enquiry draft created. Customer confirmation required.",
+        "draft": {
+            "id": draft.id,
+            "conversation_id": draft.conversation_id,
+            "enquiry_type": draft.enquiry_type,
+            "message": draft.message,
+            "contact_phone": draft.contact_phone,
+            "status": draft.status,
+            "expires_at": draft.expires_at,
+        },
+        "lead_created": False,
     }
 
 
 # ==========================================
-# 10. ADMIN-ONLY: VIEW ALL LEADS
+# 10. CUSTOMER: VIEW OWN ENQUIRY DRAFT
+# ==========================================
+
+
+@router.get("/customer/lead-drafts/{draft_id}")
+async def get_customer_lead_draft(
+    draft_id: int,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    draft = await db.scalar(
+        select(LeadEnquiryDraft).where(
+            LeadEnquiryDraft.id == draft_id,
+            LeadEnquiryDraft.user_id == current_user.id,
+        )
+    )
+
+    if draft is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Enquiry draft not found.",
+        )
+
+    return {
+        "message": "Enquiry draft retrieved successfully.",
+        "draft": {
+            "id": draft.id,
+            "conversation_id": draft.conversation_id,
+            "enquiry_type": draft.enquiry_type,
+            "message": draft.message,
+            "contact_phone": draft.contact_phone,
+            "status": draft.status,
+            "lead_id": draft.lead_id,
+            "expires_at": draft.expires_at,
+        },
+    }
+
+
+# ==========================================
+# 11. CUSTOMER: CONFIRM ENQUIRY DRAFT
+# ==========================================
+
+
+@router.post("/customer/lead-drafts/{draft_id}/confirm")
+async def confirm_customer_lead_draft(
+    draft_id: int,
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    lead = await confirm_enquiry_draft(
+        db=db,
+        draft_id=draft_id,
+        user_id=current_user.id,
+    )
+
+    return {
+        "message": "Enquiry confirmed and Lead created successfully.",
+        "lead": {
+            "id": lead.id,
+            "user_id": lead.user_id,
+            "conversation_id": lead.conversation_id,
+            "enquiry_type": lead.enquiry_type,
+            "message": lead.message,
+            "status": lead.status,
+            "is_confirmed": lead.is_confirmed,
+            "confirmed_at": lead.confirmed_at,
+        },
+    }
+
+
+# ==========================================
+# 12. CUSTOMER: VIEW OWN CONFIRMED LEADS
+# ==========================================
+
+
+@router.get("/customer/leads")
+async def get_customer_leads(
+    current_user: User = Depends(require_customer),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.scalars(
+        select(Lead)
+        .where(
+            Lead.user_id == current_user.id,
+            Lead.is_confirmed.is_(True),
+        )
+        .order_by(Lead.created_at.desc())
+    )
+
+    leads = result.all()
+
+    return {
+        "message": "Customer leads retrieved successfully.",
+        "total": len(leads),
+        "leads": [
+            {
+                "id": lead.id,
+                "conversation_id": lead.conversation_id,
+                "enquiry_type": lead.enquiry_type,
+                "message": lead.message,
+                "status": lead.status,
+                "is_confirmed": lead.is_confirmed,
+                "confirmed_at": lead.confirmed_at,
+                "created_at": lead.created_at,
+            }
+            for lead in leads
+        ],
+    }
+
+
+# ==========================================
+# 13. DISABLE OLD DIRECT LEAD CREATION
+# ==========================================
+
+
+@router.post("/leads/")
+async def create_lead(
+    data: LeadInput,
+    current_user: User = Depends(require_customer),
+):
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail=(
+            "Direct Lead creation is disabled. "
+            "Create an enquiry draft and explicitly confirm it."
+        ),
+    )
+
+
+# ==========================================
+# 14. ADMIN: VIEW ALL CONFIRMED LEADS
 # ==========================================
 
 
@@ -607,7 +795,9 @@ async def get_all_leads(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.scalars(
-        select(Lead).order_by(Lead.created_at.desc())
+        select(Lead)
+        .where(Lead.is_confirmed.is_(True))
+        .order_by(Lead.created_at.desc())
     )
 
     leads = result.all()
@@ -630,7 +820,255 @@ async def get_all_leads(
 
 
 # ==========================================
-# 11. ADMIN-ONLY: MESSAGE SOURCE TRACEABILITY
+# 15. ADMIN: UPDATE LEAD STATUS
+# ==========================================
+
+
+@router.patch("/admin/leads/{lead_id}/status")
+async def update_admin_lead_status(
+    lead_id: int,
+    data: AdminLeadStatusUpdate,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    lead = await db.scalar(
+        select(Lead)
+        .where(
+            Lead.id == lead_id,
+            Lead.is_confirmed.is_(True),
+        )
+        .with_for_update()
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Confirmed lead not found",
+        )
+
+    previous_status = lead.status
+
+    if previous_status == data.status:
+        return {
+            "message": "Lead status is already set to this value",
+            "lead_id": lead.id,
+            "status": lead.status,
+            "status_changed": False,
+        }
+
+    history = LeadStatusHistory(
+        lead_id=lead.id,
+        admin_user_id=current_admin.id,
+        previous_status=previous_status,
+        new_status=data.status,
+    )
+
+    lead.status = data.status
+    db.add(history)
+
+    try:
+        await db.commit()
+        await db.refresh(lead)
+        await db.refresh(history)
+
+    except Exception:
+        await db.rollback()
+
+        logger.exception(
+            "Lead status update failed for lead_id=%s",
+            lead_id,
+        )
+
+        raise
+
+    return {
+        "message": "Lead status updated successfully",
+        "lead_id": lead.id,
+        "previous_status": previous_status,
+        "new_status": lead.status,
+        "status_changed": True,
+        "history_id": history.id,
+        "updated_by_admin_id": current_admin.id,
+    }
+
+
+# ==========================================
+# 16. ADMIN: VIEW LEAD STATUS HISTORY
+# ==========================================
+
+
+@router.get("/admin/leads/{lead_id}/history")
+async def get_admin_lead_status_history(
+    lead_id: int,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    lead = await db.scalar(
+        select(Lead).where(
+            Lead.id == lead_id,
+            Lead.is_confirmed.is_(True),
+        )
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Confirmed lead not found",
+        )
+
+    result = await db.scalars(
+        select(LeadStatusHistory)
+        .where(LeadStatusHistory.lead_id == lead_id)
+        .order_by(
+            LeadStatusHistory.created_at.desc(),
+            LeadStatusHistory.id.desc(),
+        )
+    )
+
+    history_records = result.all()
+
+    return {
+        "message": "Lead status history retrieved successfully",
+        "lead_id": lead_id,
+        "total": len(history_records),
+        "history": [
+            {
+                "id": record.id,
+                "previous_status": record.previous_status,
+                "new_status": record.new_status,
+                "admin_user_id": record.admin_user_id,
+                "created_at": record.created_at,
+            }
+            for record in history_records
+        ],
+    }
+
+
+# ==========================================
+# 17. ADMIN: CREATE LEAD INTERNAL NOTE
+# ==========================================
+
+
+@router.post(
+    "/admin/leads/{lead_id}/notes",
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_admin_lead_note(
+    lead_id: int,
+    data: LeadAdminNoteInput,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    note_text = data.note.strip()
+
+    if not note_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Internal note cannot be empty.",
+        )
+
+    lead = await db.scalar(
+        select(Lead).where(
+            Lead.id == lead_id,
+            Lead.is_confirmed.is_(True),
+        )
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Confirmed lead not found",
+        )
+
+    admin_note = LeadAdminNote(
+        lead_id=lead.id,
+        admin_user_id=current_admin.id,
+        note=note_text,
+    )
+
+    try:
+        db.add(admin_note)
+        await db.commit()
+        await db.refresh(admin_note)
+
+    except Exception:
+        await db.rollback()
+
+        logger.exception(
+            "Lead internal note creation failed for lead_id=%s",
+            lead_id,
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to create lead internal note",
+        ) from None
+
+    return {
+        "message": "Lead internal note created successfully",
+        "note": {
+            "id": admin_note.id,
+            "lead_id": admin_note.lead_id,
+            "admin_user_id": admin_note.admin_user_id,
+            "note": admin_note.note,
+            "created_at": admin_note.created_at,
+        },
+    }
+
+
+# ==========================================
+# 18. ADMIN: VIEW LEAD INTERNAL NOTES
+# ==========================================
+
+
+@router.get("/admin/leads/{lead_id}/notes")
+async def get_admin_lead_notes(
+    lead_id: int,
+    current_admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    lead = await db.scalar(
+        select(Lead).where(
+            Lead.id == lead_id,
+            Lead.is_confirmed.is_(True),
+        )
+    )
+
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Confirmed lead not found",
+        )
+
+    result = await db.scalars(
+        select(LeadAdminNote)
+        .where(LeadAdminNote.lead_id == lead_id)
+        .order_by(
+            LeadAdminNote.created_at.desc(),
+            LeadAdminNote.id.desc(),
+        )
+    )
+
+    notes = result.all()
+
+    return {
+        "message": "Lead internal notes retrieved successfully",
+        "lead_id": lead_id,
+        "total": len(notes),
+        "notes": [
+            {
+                "id": note.id,
+                "admin_user_id": note.admin_user_id,
+                "note": note.note,
+                "created_at": note.created_at,
+            }
+            for note in notes
+        ],
+    }
+
+
+# ==========================================
+# 19. ADMIN: MESSAGE SOURCE TRACEABILITY
 # ==========================================
 
 
@@ -677,7 +1115,7 @@ async def get_all_messages(
 
 
 # ==========================================
-# 12. ADMIN-ONLY: CONVERSATION SOURCE TRACEABILITY
+# 20. ADMIN: CONVERSATION SOURCE TRACEABILITY
 # ==========================================
 
 
@@ -716,7 +1154,7 @@ async def get_conversation_sources(
 
     return {
         "message": "Conversation sources retrieved successfully",
-        "conversation_id": conversation_id,
+        "conversation_id": conversation.id,
         "conversation_title": conversation.title,
         "total": len(sources),
         "sources": [
@@ -727,7 +1165,7 @@ async def get_conversation_sources(
 
 
 # ==========================================
-# 13. CUSTOMER: VIEW OWN ACTIVE MEMORIES
+# 21. CUSTOMER: VIEW OWN ACTIVE MEMORIES
 # ==========================================
 
 
@@ -760,7 +1198,7 @@ async def get_customer_memories(
 
 
 # ==========================================
-# 14. CUSTOMER: DELETE ONE OWN MEMORY
+# 22. CUSTOMER: DELETE ONE OWN MEMORY
 # ==========================================
 
 
@@ -791,7 +1229,7 @@ async def remove_customer_memory(
 
 
 # ==========================================
-# 15. CUSTOMER: DELETE ALL OWN MEMORIES
+# 23. CUSTOMER: DELETE ALL OWN MEMORIES
 # ==========================================
 
 
@@ -814,7 +1252,7 @@ async def remove_all_customer_memories(
 
 
 # ==========================================
-# 16. ADMIN: CUSTOMER MEMORY ISOLATION TEST
+# 24. ADMIN: CUSTOMER MEMORY ISOLATION TEST
 # ==========================================
 
 

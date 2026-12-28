@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from app.models.customer_profile import CustomerProfile
     from app.models.knowledge_document import KnowledgeDocument
     from app.models.lead import Lead
+    from app.models.lead_admin_note import LeadAdminNote
+    from app.models.lead_status_history import LeadStatusHistory
 
 
 class User(Base):
@@ -118,6 +120,16 @@ class User(Base):
     )
 
     admin_notes: Mapped[list[AdminNote]] = relationship(
+        back_populates="admin_user",
+        passive_deletes="all",
+    )
+
+    lead_status_updates: Mapped[list[LeadStatusHistory]] = relationship(
+        back_populates="updated_by",
+        passive_deletes="all",
+    )
+
+    lead_admin_notes: Mapped[list[LeadAdminNote]] = relationship(
         back_populates="admin_user",
         passive_deletes="all",
     )
