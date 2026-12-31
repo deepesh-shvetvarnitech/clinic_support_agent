@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -57,4 +57,3 @@ class LeadStatusHistory(Base):
     updated_by: Mapped[User] = relationship(
         back_populates="lead_status_updates",
     )
-

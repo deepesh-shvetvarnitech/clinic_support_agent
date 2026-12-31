@@ -1,4 +1,3 @@
-
 import logging
 import re
 import unicodedata
@@ -62,9 +61,7 @@ def normalize_knowledge_text(text: str) -> str:
     normalized_text = normalized_text.strip()
 
     if not normalized_text:
-        raise KnowledgeIngestionError(
-            "No readable text found after normalization."
-        )
+        raise KnowledgeIngestionError("No readable text found after normalization.")
 
     maximum_characters = settings.knowledge_max_extracted_characters
 
@@ -105,13 +102,9 @@ async def ingest_knowledge_document(
         # 1. Extract original content.
         if document.source_type == "url":
             if not document.source_uri:
-                raise KnowledgeIngestionError(
-                    "Website source URL is missing."
-                )
+                raise KnowledgeIngestionError("Website source URL is missing.")
 
-            website_result = await extract_website_text(
-                document.source_uri
-            )
+            website_result = await extract_website_text(document.source_uri)
 
             extracted_text = website_result.content_text
             fetched_at = website_result.fetched_at
@@ -122,9 +115,7 @@ async def ingest_knowledge_document(
                     "Knowledge file storage reference is missing."
                 )
 
-            file_path = knowledge_file_storage.get_path(
-                document.file_storage_key
-            )
+            file_path = knowledge_file_storage.get_path(document.file_storage_key)
 
             extracted_text = extract_knowledge_file_text(
                 file_path=file_path,
@@ -138,22 +129,16 @@ async def ingest_knowledge_document(
         chunks = chunk_knowledge_sections(normalized_text)
 
         if not chunks:
-            raise KnowledgeIngestionError(
-                "No chunks were generated from the source."
-            )
+            raise KnowledgeIngestionError("No chunks were generated from the source.")
 
         # 4. Generate all embeddings before replacing old chunks.
         embedding_provider = GeminiEmbeddingProvider()
 
         prepared_chunks = []
-        expected_dimensions = (
-            settings.gemini_embedding_output_dimensionality
-        )
+        expected_dimensions = settings.gemini_embedding_output_dimensionality
 
         for chunk_data in chunks:
-            embedding = await embedding_provider.embed_document(
-                chunk_data.content
-            )
+            embedding = await embedding_provider.embed_document(chunk_data.content)
 
             if len(embedding) != expected_dimensions:
                 raise KnowledgeIngestionError(
@@ -175,9 +160,7 @@ async def ingest_knowledge_document(
 
         # 5. Replace old chunks only after successful embedding generation.
         await db.execute(
-            delete(KnowledgeChunk).where(
-                KnowledgeChunk.document_id == document.id
-            )
+            delete(KnowledgeChunk).where(KnowledgeChunk.document_id == document.id)
         )
 
         document.content_text = normalized_text
@@ -217,6 +200,4 @@ async def ingest_knowledge_document(
         if isinstance(exc, KnowledgeIngestionError):
             raise
 
-        raise KnowledgeIngestionError(
-            "Knowledge document ingestion failed."
-        ) from exc
+        raise KnowledgeIngestionError("Knowledge document ingestion failed.") from exc

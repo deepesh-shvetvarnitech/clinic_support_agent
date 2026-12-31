@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 import smtplib
 
@@ -74,8 +74,7 @@ def send_lead_confirmation_email_task(lead_id: int) -> str:
 
     if context is None:
         logger.warning(
-            "Lead confirmation email skipped: lead/customer unavailable "
-            "for lead_id=%s",
+            "Lead confirmation email skipped: lead/customer unavailable for lead_id=%s",
             lead_id,
         )
         return "Lead or customer not found"
@@ -112,8 +111,7 @@ def send_admin_lead_notification_task(lead_id: int) -> str:
 
     if context is None:
         logger.warning(
-            "Admin lead notification skipped: lead/customer unavailable "
-            "for lead_id=%s",
+            "Admin lead notification skipped: lead/customer unavailable for lead_id=%s",
             lead_id,
         )
         return "Lead or customer not found"
@@ -163,8 +161,7 @@ def send_lead_status_email_task(
 
     if context is None:
         logger.warning(
-            "Lead status email skipped: lead/customer unavailable "
-            "for lead_id=%s",
+            "Lead status email skipped: lead/customer unavailable for lead_id=%s",
             lead_id,
         )
         return "Lead or customer not found"
@@ -188,7 +185,6 @@ def send_lead_status_email_task(
     return "Lead status email sent"
 
 
-
 @celery_app.task(
     name="app.tasks.email_tasks.send_verification_email_task",
     autoretry_for=(smtplib.SMTPException, OSError),
@@ -209,19 +205,19 @@ def send_verification_email_task(
     subject = f"Verify your email - {settings.app_name}"
 
     instructions = (
-        "Open your API Swagger page: http://127.0.0.1:8000/docs\\n"
-        "Find POST /api/v1/auth/verify-email.\\n"
-        "Use this JSON request body:\\n"
+        "Open your API Swagger page: http://127.0.0.1:8000/docs\n"
+        "Find POST /api/v1/auth/verify-email.\n"
+        "Use this JSON request body:\n"
         f'{{"token": "{token}"}}'
     )
 
     body = (
-        "Hello,\\n\\n"
-        "Please verify your email using these instructions:\\n\\n"
-        f"{instructions}\\n\\n"
+        "Hello,\n\n"
+        "Please verify your email using these instructions:\n\n"
+        f"{instructions}\n\n"
         f"This verification token expires in "
-        f"{settings.verification_token_expire_minutes} minutes.\\n\\n"
-        "If you did not request this email, please ignore it.\\n"
+        f"{settings.verification_token_expire_minutes} minutes.\n\n"
+        "If you did not request this email, please ignore it.\n"
     )
 
     send_email_sync(to_email, subject, body)
@@ -251,20 +247,20 @@ def send_password_reset_email_task(
     subject = f"Password reset - {settings.app_name}"
 
     instructions = (
-        "Open your API Swagger page: http://127.0.0.1:8000/docs\\n"
-        "Find POST /api/v1/auth/reset-password.\\n"
-        "Use this JSON request body:\\n"
+        "Open your API Swagger page: http://127.0.0.1:8000/docs\n"
+        "Find POST /api/v1/auth/reset-password.\n"
+        "Use this JSON request body:\n"
         f'{{"token": "{token}", '
         '"new_password": "YourNewSecurePassword123"}}'
     )
 
     body = (
-        "Hello,\\n\\n"
-        "We received a request to reset your password.\\n\\n"
-        f"Follow these instructions:\\n\\n{instructions}\\n\\n"
+        "Hello,\n\n"
+        "We received a request to reset your password.\n\n"
+        f"Follow these instructions:\n\n{instructions}\n\n"
         f"This reset token expires in "
-        f"{settings.password_reset_token_expire_minutes} minutes.\\n\\n"
-        "If you did not request a password reset, ignore this email.\\n"
+        f"{settings.password_reset_token_expire_minutes} minutes.\n\n"
+        "If you did not request a password reset, ignore this email.\n"
     )
 
     send_email_sync(to_email, subject, body)

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -25,8 +25,7 @@ class LeadEnquiryDraft(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN "
-            "('pending_confirmation', 'confirmed', 'cancelled', 'expired')",
+            "status IN ('pending_confirmation', 'confirmed', 'cancelled', 'expired')",
             name="ck_lead_enquiry_drafts_status",
         ),
         Index("ix_lead_enquiry_drafts_user_id", "user_id"),

@@ -1,4 +1,4 @@
-﻿from app.models.admin_note import AdminNote
+from app.models.admin_note import AdminNote
 from app.models.conversation import Conversation
 from app.models.customer_memory import CustomerMemory
 from app.models.customer_profile import CustomerProfile

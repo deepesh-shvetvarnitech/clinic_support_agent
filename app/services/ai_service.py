@@ -1,4 +1,3 @@
-
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,9 +95,7 @@ async def generate_ai_response(
             user_id=customer_id,
         )
 
-        customer_memory_context = format_customer_memory_context(
-            customer_memories
-        )
+        customer_memory_context = format_customer_memory_context(customer_memories)
 
     system_prompt = build_rag_system_prompt(
         language=language,
@@ -124,10 +121,7 @@ async def generate_ai_response(
         temperature=0.2,
     )
 
-    sources = [
-        AISource.model_validate(source)
-        for source in retrieval_result.sources
-    ]
+    sources = [AISource.model_validate(source) for source in retrieval_result.sources]
 
     response = AIResponse(
         content=result.content,

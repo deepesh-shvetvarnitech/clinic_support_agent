@@ -1,4 +1,4 @@
-﻿from uuid import uuid4
+from uuid import uuid4
 
 from app.core.redis import redis_client
 
@@ -29,9 +29,7 @@ async def get_email_delivery_token(
     if not delivery_ref:
         return None
 
-    return await redis_client.get(
-        f"email_delivery_token:{delivery_ref}"
-    )
+    return await redis_client.get(f"email_delivery_token:{delivery_ref}")
 
 
 async def delete_email_delivery_token(
@@ -40,6 +38,4 @@ async def delete_email_delivery_token(
     """Delete a delivery token after successful email delivery."""
 
     if delivery_ref:
-        await redis_client.delete(
-            f"email_delivery_token:{delivery_ref}"
-        )
+        await redis_client.delete(f"email_delivery_token:{delivery_ref}")

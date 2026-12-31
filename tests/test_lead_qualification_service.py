@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 from app.services.lead_qualification_service import (
     classify_customer_enquiry,
@@ -28,9 +28,7 @@ def test_qualified_enquiries(message, expected_type):
 
 
 def test_human_contact_has_priority_over_other_intents():
-    result = classify_customer_enquiry(
-        "What is the price? I want to speak to someone."
-    )
+    result = classify_customer_enquiry("What is the price? I want to speak to someone.")
 
     assert result.qualifies is True
     assert result.enquiry_type == "human_contact"
@@ -63,12 +61,11 @@ def test_empty_messages_are_not_qualified(message):
 
 
 def test_message_is_normalized_before_classification():
-    result = classify_customer_enquiry(
-        "   WHAT   IS   THE   PRICE   ?   "
-    )
+    result = classify_customer_enquiry("   WHAT   IS   THE   PRICE   ?   ")
 
     assert result.qualifies is True
     assert result.enquiry_type == "pricing"
+
 
 @pytest.mark.parametrize(
     "message",

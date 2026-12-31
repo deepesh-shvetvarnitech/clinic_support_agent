@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 
@@ -61,9 +60,7 @@ async def _process_conversation_context(
             await db.commit()
 
             result["memory_updated_count"] = updated_count
-            result["memory_status"] = (
-                "completed" if updated_count else "skipped"
-            )
+            result["memory_status"] = "completed" if updated_count else "skipped"
 
         except Exception:
             await db.rollback()
@@ -74,10 +71,7 @@ async def _process_conversation_context(
             )
             result["memory_status"] = "failed"
 
-    if (
-        result["summary_status"] == "failed"
-        or result["memory_status"] == "failed"
-    ):
+    if result["summary_status"] == "failed" or result["memory_status"] == "failed":
         raise RuntimeError(
             "Conversation context processing was partially unsuccessful."
         )

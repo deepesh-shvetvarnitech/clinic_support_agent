@@ -1,4 +1,3 @@
-
 import pytest
 
 from app.services.knowledge_chunking_service import (
@@ -21,7 +20,7 @@ def test_short_text_returns_single_chunk():
 
 
 def test_chunks_respect_maximum_size():
-    text = ("Clinic appointment information. " * 100)
+    text = "Clinic appointment information. " * 100
 
     result = chunk_knowledge_sections(
         text,
@@ -42,9 +41,7 @@ def test_chunk_indexes_are_sequential():
         chunk_overlap=30,
     )
 
-    assert [chunk.chunk_index for chunk in result] == list(
-        range(len(result))
-    )
+    assert [chunk.chunk_index for chunk in result] == list(range(len(result)))
 
 
 def test_page_metadata_is_extracted():

@@ -1,4 +1,4 @@
-﻿from types import SimpleNamespace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -54,9 +54,7 @@ async def test_customer_b_memory_query_is_isolated():
 @pytest.mark.asyncio
 async def test_customer_cannot_delete_another_customer_memory():
     db = SimpleNamespace(
-        execute=AsyncMock(
-            return_value=SimpleNamespace(rowcount=0)
-        ),
+        execute=AsyncMock(return_value=SimpleNamespace(rowcount=0)),
         flush=AsyncMock(),
     )
 
@@ -112,7 +110,7 @@ def test_sensitive_memory_extraction_is_rejected():
         '{"memories": ['
         '{"category": "general_preference", '
         '"content": "My medical diagnosis is confidential"}'
-        ']}'
+        "]}"
     )
 
     assert _parse_memory_response(response) == []

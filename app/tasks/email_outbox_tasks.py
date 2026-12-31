@@ -46,7 +46,6 @@ async def _claim_pending_emails() -> list[dict[str, Any]]:
         )
 
         rows = list(result.all())
-
         claimed = []
 
         for row in rows:
@@ -66,7 +65,10 @@ async def _claim_pending_emails() -> list[dict[str, Any]]:
         await db.commit()
 
     if claimed:
-        logger.info("Claimed email outbox batch: count=%s", len(claimed))
+        logger.info(
+            "Claimed email outbox batch: count=%s",
+            len(claimed),
+        )
 
     return claimed
 
@@ -213,11 +215,13 @@ async def _mark_email_failed(
 
         if row.retry_count >= MAX_RETRIES:
             row.status = "failed"
+
             logger.error(
                 "Email permanently failed: email_id=%s retries=%s",
                 email_id,
                 row.retry_count,
             )
+
         else:
             delay = min(
                 BASE_RETRY_DELAY_SECONDS * (2 ** (row.retry_count - 1)),
@@ -279,23 +283,27 @@ async def _process_email_batch() -> int:
     return processed
 
 
+async def _run_email_batch_and_dispose() -> int:
+    """Run the batch and dispose database connections in the same loop."""
+
+    try:
+        return await _process_email_batch()
+
+    finally:
+        await engine.dispose()
+
+
 @celery_app.task(
     name="app.tasks.email_outbox_tasks.process_email_outbox_task",
 )
 def process_email_outbox_task() -> int:
     """Celery entry point for transactional email delivery."""
 
-    try:
-        processed = asyncio.run(_process_email_batch())
+    processed = asyncio.run(_run_email_batch_and_dispose())
 
-        logger.info(
-            "Email outbox batch completed: sent_count=%s",
-            processed,
-        )
+    logger.info(
+        "Email outbox batch completed: sent_count=%s",
+        processed,
+    )
 
-        return processed
-
-    finally:
-        # The task uses asyncio.run(), so dispose async pooled connections
-        # before its event loop closes.
-        asyncio.run(engine.dispose())
+    return processed

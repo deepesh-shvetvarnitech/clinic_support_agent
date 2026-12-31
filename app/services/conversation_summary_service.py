@@ -1,4 +1,3 @@
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,8 +56,7 @@ async def generate_conversation_summary(
     messages.reverse()
 
     conversation_text = "\n".join(
-        f"{message.sender_type.upper()}: {message.content}"
-        for message in messages
+        f"{message.sender_type.upper()}: {message.content}" for message in messages
     )
 
     provider = get_llm_provider()

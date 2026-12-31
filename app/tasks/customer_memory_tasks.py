@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 
 from app.core.celery_app import celery_app

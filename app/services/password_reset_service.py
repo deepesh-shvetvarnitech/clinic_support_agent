@@ -1,4 +1,4 @@
-﻿import json
+import json
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,9 +93,7 @@ async def reset_user_password(
             detail="Invalid or expired password reset token.",
         ) from None
 
-    stored_user_id = await redis_client.getdel(
-        f"password_reset:{token_id}"
-    )
+    stored_user_id = await redis_client.getdel(f"password_reset:{token_id}")
 
     if isinstance(stored_user_id, bytes):
         stored_user_id = stored_user_id.decode("utf-8")

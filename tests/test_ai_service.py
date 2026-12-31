@@ -108,9 +108,7 @@ async def test_generate_ai_response_with_retrieved_context():
 
     mock_provider.generate_response.assert_awaited_once()
 
-    sent_messages = (
-        mock_provider.generate_response.call_args.kwargs["messages"]
-    )
+    sent_messages = mock_provider.generate_response.call_args.kwargs["messages"]
 
     assert sent_messages[0]["role"] == "system"
     assert "Clinic opens at 9 AM." in sent_messages[0]["content"]
@@ -156,17 +154,13 @@ async def test_generate_ai_response_without_knowledge():
             db=object(),
         )
 
-    assert response.content == (
-        "The clinic team can confirm this information."
-    )
+    assert response.content == ("The clinic team can confirm this information.")
 
-    sent_messages = (
-        mock_provider.generate_response.call_args.kwargs["messages"]
-    )
+    sent_messages = mock_provider.generate_response.call_args.kwargs["messages"]
 
     assert "KNOWLEDGE AVAILABILITY" in sent_messages[0]["content"]
-    assert "Do not invent or assume clinic-specific facts" in (
-        sent_messages[0]["content"]
+    assert (
+        "Do not invent or assume clinic-specific facts" in (sent_messages[0]["content"])
     )
 
 

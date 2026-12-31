@@ -1,4 +1,4 @@
-﻿from fastapi import HTTPException, status
+from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -43,9 +43,7 @@ async def verify_email_token(
             detail="Invalid or expired verification token",
         ) from None
 
-    stored_user_id = await redis_client.getdel(
-        f"email_verification:{token_id}"
-    )
+    stored_user_id = await redis_client.getdel(f"email_verification:{token_id}")
 
     if stored_user_id != str(user_id):
         raise HTTPException(
