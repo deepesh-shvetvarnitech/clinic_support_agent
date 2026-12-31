@@ -1,4 +1,3 @@
-﻿
 import logging
 from datetime import datetime, timezone
 
@@ -25,6 +24,9 @@ from app.services.customer_memory_service import (
     delete_all_customer_memories,
     delete_customer_memory,
     get_active_customer_memories,
+)
+from app.services.email_outbox_service import (
+    enqueue_lead_status_email,
 )
 from app.services.lead_enquiry_service import (
     confirm_enquiry_draft,
@@ -186,8 +188,7 @@ async def save_customer_message(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "The AI assistant is temporarily unavailable. "
-                "Please try again later."
+                "The AI assistant is temporarily unavailable. Please try again later."
             ),
         ) from None
 
@@ -217,9 +218,7 @@ async def save_customer_message(
                 "com você? Responda sim se desejar continuar."
             )
 
-        assistant_content = (
-            f"{assistant_content.rstrip()}\n\n{enquiry_prompt}"
-        )
+        assistant_content = f"{assistant_content.rstrip()}\n\n{enquiry_prompt}"
 
     assistant_message = Message(
         conversation_id=conversation.id,
@@ -286,8 +285,7 @@ async def save_customer_message(
 
     except Exception:
         logger.exception(
-            "Could not queue conversation context task. "
-            "conversation_id=%s",
+            "Could not queue conversation context task. conversation_id=%s",
             conversation.id,
         )
 
@@ -343,21 +341,15 @@ async def list_conversations(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(Conversation).where(
-        Conversation.user_id == current_user.id
-    )
+    query = select(Conversation).where(Conversation.user_id == current_user.id)
 
     if not include_archived:
         query = query.where(Conversation.status != "archived")
 
-    total = await db.scalar(
-        select(func.count()).select_from(query.subquery())
-    )
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
 
     result = await db.scalars(
-        query.order_by(Conversation.updated_at.desc())
-        .offset(skip)
-        .limit(limit)
+        query.order_by(Conversation.updated_at.desc()).offset(skip).limit(limit)
     )
 
     conversations = result.all()
@@ -575,13 +567,9 @@ async def get_message_history(
         db,
     )
 
-    query = select(Message).where(
-        Message.conversation_id == conversation.id
-    )
+    query = select(Message).where(Message.conversation_id == conversation.id)
 
-    total = await db.scalar(
-        select(func.count()).select_from(query.subquery())
-    )
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
 
     result = await db.scalars(
         query.order_by(
@@ -704,14 +692,19 @@ async def confirm_customer_lead_draft(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ):
-    lead = await confirm_enquiry_draft(
+    lead, created = await confirm_enquiry_draft(
         db=db,
         draft_id=draft_id,
         user_id=current_user.id,
+        return_created=True,
     )
 
     return {
-        "message": "Enquiry confirmed and Lead created successfully.",
+        "message": (
+            "Enquiry confirmed and Lead created successfully."
+            if created
+            else "Enquiry was already confirmed."
+        ),
         "lead": {
             "id": lead.id,
             "user_id": lead.user_id,
@@ -795,9 +788,7 @@ async def get_all_leads(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.scalars(
-        select(Lead)
-        .where(Lead.is_confirmed.is_(True))
-        .order_by(Lead.created_at.desc())
+        select(Lead).where(Lead.is_confirmed.is_(True)).order_by(Lead.created_at.desc())
     )
 
     leads = result.all()
@@ -867,6 +858,16 @@ async def update_admin_lead_status(
     db.add(history)
 
     try:
+        # Generate history.id before creating the outbox idempotency key.
+        await db.flush()
+
+        # Add the customer email event to the same DB transaction.
+        await enqueue_lead_status_email(
+            db=db,
+            lead=lead,
+            history=history,
+        )
+
         await db.commit()
         await db.refresh(lead)
         await db.refresh(history)
@@ -875,7 +876,7 @@ async def update_admin_lead_status(
         await db.rollback()
 
         logger.exception(
-            "Lead status update failed for lead_id=%s",
+            "Lead status update and email outbox creation failed for lead_id=%s",
             lead_id,
         )
 
@@ -1079,9 +1080,7 @@ async def get_all_messages(
     current_admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    total = await db.scalar(
-        select(func.count()).select_from(Message)
-    )
+    total = await db.scalar(select(func.count()).select_from(Message))
 
     result = await db.scalars(
         select(Message)
@@ -1126,9 +1125,7 @@ async def get_conversation_sources(
     db: AsyncSession = Depends(get_db),
 ):
     conversation = await db.scalar(
-        select(Conversation).where(
-            Conversation.id == conversation_id
-        )
+        select(Conversation).where(Conversation.id == conversation_id)
     )
 
     if conversation is None:
@@ -1157,10 +1154,7 @@ async def get_conversation_sources(
         "conversation_id": conversation.id,
         "conversation_title": conversation.title,
         "total": len(sources),
-        "sources": [
-            serialize_source_trace(source)
-            for source in sources
-        ],
+        "sources": [serialize_source_trace(source) for source in sources],
     }
 
 
@@ -1293,13 +1287,11 @@ async def test_customer_memory_isolation(
     )
 
     customer_a_isolated = all(
-        memory.user_id == data.customer_a_id
-        for memory in customer_a_memories
+        memory.user_id == data.customer_a_id for memory in customer_a_memories
     )
 
     customer_b_isolated = all(
-        memory.user_id == data.customer_b_id
-        for memory in customer_b_memories
+        memory.user_id == data.customer_b_id for memory in customer_b_memories
     )
 
     checks_passed = customer_a_isolated and customer_b_isolated
@@ -1308,15 +1300,9 @@ async def test_customer_memory_isolation(
         "message": "Customer memory isolation test completed",
         "overall_status": "PASS" if checks_passed else "FAIL",
         "checks": {
-            "customer_a_memory_ownership": (
-                "PASS" if customer_a_isolated else "FAIL"
-            ),
-            "customer_b_memory_ownership": (
-                "PASS" if customer_b_isolated else "FAIL"
-            ),
-            "cross_customer_memory_exposure": (
-                "PASS" if checks_passed else "FAIL"
-            ),
+            "customer_a_memory_ownership": ("PASS" if customer_a_isolated else "FAIL"),
+            "customer_b_memory_ownership": ("PASS" if customer_b_isolated else "FAIL"),
+            "cross_customer_memory_exposure": ("PASS" if checks_passed else "FAIL"),
         },
         "tested_customers": {
             "customer_a_id": data.customer_a_id,

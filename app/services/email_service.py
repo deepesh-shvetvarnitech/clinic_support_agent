@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import smtplib
 from email.message import EmailMessage
 
@@ -12,6 +12,8 @@ def send_email_sync(
     subject: str,
     body: str,
 ) -> None:
+    """Send an email using configured SMTP credentials."""
+
     required_settings = [
         settings.smtp_host,
         settings.smtp_username,
@@ -42,4 +44,5 @@ def send_email_sync(
         )
         server.send_message(message)
 
-    logger.info("Email successfully sent to %s", to_email)
+    # Never log recipient addresses, tokens, or message contents.
+    logger.info("Email successfully sent")

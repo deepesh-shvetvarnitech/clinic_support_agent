@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
-from app.models import Lead, LeadEnquiryDraft
+from app.models import EmailOutbox, Lead, LeadEnquiryDraft
 from app.services.lead_enquiry_service import (
     confirm_enquiry_draft,
     create_enquiry_draft,
@@ -120,10 +120,24 @@ async def test_confirm_draft_creates_confirmed_lead():
         if isinstance(obj, Lead):
             obj.id = 101
 
+    def capture_added_objects(objects):
+        added_objects.extend(objects)
+
+    admin_result = SimpleNamespace(
+        all=Mock(return_value=[]),
+    )
+
     db = SimpleNamespace(
-        scalar=AsyncMock(return_value=draft),
+        scalar=AsyncMock(
+            side_effect=[
+                draft,
+                "customer@example.com",
+            ]
+        ),
+        execute=AsyncMock(return_value=admin_result),
         get=AsyncMock(),
         add=Mock(side_effect=capture_added_object),
+        add_all=Mock(side_effect=capture_added_objects),
         flush=AsyncMock(),
         commit=AsyncMock(),
         refresh=AsyncMock(),
@@ -143,9 +157,24 @@ async def test_confirm_draft_creates_confirmed_lead():
     assert lead.is_confirmed is True
     assert lead.status == "new"
     assert lead.confirmed_at is not None
+
     assert draft.status == "confirmed"
     assert draft.lead_id == 101
+
     assert any(isinstance(obj, Lead) for obj in added_objects)
+
+    customer_events = [
+        obj
+        for obj in added_objects
+        if isinstance(obj, EmailOutbox)
+        and obj.event_type == "lead_confirmation_customer"
+    ]
+
+    assert len(customer_events) == 1
+    assert customer_events[0].recipient_email == "customer@example.com"
+
+    db.execute.assert_awaited_once()
+    db.add_all.assert_called_once()
     db.commit.assert_awaited_once()
 
 

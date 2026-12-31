@@ -1,4 +1,4 @@
-import json
+﻿import json
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,32 +11,32 @@ from app.core.security import (
     hash_password,
 )
 from app.models import User
-from app.tasks.email_tasks import send_password_reset_email_task
+from app.services.email_delivery_service import store_email_delivery_token
 
 
-async def create_password_reset(user: User) -> str:
-    """Create and store a password-reset token in Redis."""
+async def create_password_reset(user: User) -> tuple[str, str]:
+    """Create reset token and store it for secure email delivery."""
 
     token, token_id = create_password_reset_token(user.id)
 
-    redis_key = f"password_reset:{token_id}"
-
     await redis_client.set(
-        redis_key,
+        f"password_reset:{token_id}",
         str(user.id),
         ex=settings.password_reset_token_expire_minutes * 60,
     )
 
-    send_password_reset_email_task.delay(user.email, token)
+    delivery_ref = await store_email_delivery_token(
+        token,
+        settings.password_reset_token_expire_minutes * 60,
+    )
 
-    return token
+    return token, delivery_ref
 
 
 async def revoke_all_user_sessions(user_id: int) -> None:
     """Revoke all active authentication sessions for a user."""
 
     sessions_key = f"auth:user_sessions:{user_id}"
-
     refresh_jtis = await redis_client.smembers(sessions_key)
 
     if not refresh_jtis:
@@ -84,7 +84,6 @@ async def reset_user_password(
 
     try:
         payload = decode_token(token, "password_reset")
-
         user_id = int(payload["sub"])
         token_id = payload["jti"]
 
@@ -94,9 +93,9 @@ async def reset_user_password(
             detail="Invalid or expired password reset token.",
         ) from None
 
-    redis_key = f"password_reset:{token_id}"
-
-    stored_user_id = await redis_client.getdel(redis_key)
+    stored_user_id = await redis_client.getdel(
+        f"password_reset:{token_id}"
+    )
 
     if isinstance(stored_user_id, bytes):
         stored_user_id = stored_user_id.decode("utf-8")

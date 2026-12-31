@@ -1,26 +1,30 @@
-from fastapi import HTTPException, status
+﻿from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.redis import redis_client
 from app.core.security import create_verification_token, decode_token
 from app.models import User
+from app.services.email_delivery_service import store_email_delivery_token
 
 
-async def create_email_verification(user: User) -> str:
-    """Create and store a one-time email verification token."""
+async def create_email_verification(user: User) -> tuple[str, str]:
+    """Create verification token and store it for secure email delivery."""
 
     token, token_id = create_verification_token(user.id)
 
-    redis_key = f"email_verification:{token_id}"
-
     await redis_client.set(
-        redis_key,
+        f"email_verification:{token_id}",
         str(user.id),
         ex=settings.verification_token_expire_minutes * 60,
     )
 
-    return token
+    delivery_ref = await store_email_delivery_token(
+        token,
+        settings.verification_token_expire_minutes * 60,
+    )
+
+    return token, delivery_ref
 
 
 async def verify_email_token(
@@ -31,18 +35,17 @@ async def verify_email_token(
 
     try:
         payload = decode_token(token, "email_verification")
-    except (ValueError, TypeError) as exc:
+        token_id = payload["jti"]
+        user_id = int(payload["sub"])
+    except (ValueError, TypeError, KeyError):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired verification token",
-        ) from exc
+        ) from None
 
-    token_id = payload["jti"]
-    user_id = int(payload["sub"])
-    redis_key = f"email_verification:{token_id}"
-
-    # Atomically retrieve and delete the one-time token.
-    stored_user_id = await redis_client.getdel(redis_key)
+    stored_user_id = await redis_client.getdel(
+        f"email_verification:{token_id}"
+    )
 
     if stored_user_id != str(user_id):
         raise HTTPException(

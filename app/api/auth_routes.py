@@ -34,6 +34,7 @@ from app.services.verification_service import (
     verify_email_token,
 )
 from app.tasks.email_tasks import (
+    send_password_reset_email_task,
     send_verification_email_task,
 )
 
@@ -90,11 +91,11 @@ async def register_customer(
             detail="An account with this email already exists.",
         ) from None
 
-    verification_token = await create_email_verification(user)
+    verification_token, delivery_ref = await create_email_verification(user)
 
     send_verification_email_task.delay(
         user.email,
-        verification_token,
+        delivery_ref,
     )
 
     return RegisterResponse(
@@ -127,11 +128,11 @@ async def resend_verification_email(
 
     # Same response for unknown, inactive, or already verified users.
     if user and user.is_active and not user.is_verified:
-        verification_token = await create_email_verification(user)
+        _, delivery_ref = await create_email_verification(user)
 
         send_verification_email_task.delay(
             user.email,
-            verification_token,
+            delivery_ref,
         )
 
     return MessageResponse(
@@ -273,7 +274,12 @@ async def forgot_password(
     reset_token = None
 
     if user and user.is_active and user.is_verified:
-        reset_token = await create_password_reset(user)
+        reset_token, delivery_ref = await create_password_reset(user)
+
+        send_password_reset_email_task.delay(
+            user.email,
+            delivery_ref,
+        )
 
     response = {
         "message": (

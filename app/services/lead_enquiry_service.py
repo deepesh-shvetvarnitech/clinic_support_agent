@@ -10,6 +10,9 @@ from app.models import (
     Lead,
     LeadEnquiryDraft,
 )
+from app.services.email_outbox_service import (
+    enqueue_lead_confirmation_emails,
+)
 
 DRAFT_EXPIRY_HOURS = 24
 
@@ -69,8 +72,9 @@ async def confirm_enquiry_draft(
     db: AsyncSession,
     draft_id: int,
     user_id: int,
-) -> Lead:
-    """Create a Lead only after explicit customer confirmation."""
+    return_created: bool = False,
+) -> Lead | tuple[Lead, bool]:
+    """Create a Lead and its email events in one DB transaction."""
 
     try:
         draft = await db.scalar(
@@ -93,6 +97,8 @@ async def confirm_enquiry_draft(
             existing_lead = await db.get(Lead, draft.lead_id)
 
             if existing_lead is not None:
+                if return_created:
+                    return existing_lead, False
                 return existing_lead
 
             raise HTTPException(
@@ -128,15 +134,22 @@ async def confirm_enquiry_draft(
         )
 
         db.add(lead)
-
-        # Get the generated Lead ID before linking the draft.
         await db.flush()
 
         draft.lead_id = lead.id
         draft.status = "confirmed"
 
+        # Add customer/admin email events before the same DB commit.
+        await enqueue_lead_confirmation_emails(
+            db=db,
+            lead=lead,
+        )
+
         await db.commit()
         await db.refresh(lead)
+
+        if return_created:
+            return lead, True
 
         return lead
 
